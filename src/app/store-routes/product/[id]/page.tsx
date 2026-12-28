@@ -3,8 +3,12 @@
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { FiShoppingBag, FiHeart, FiStar, FiArrowLeft, FiVideo } from 'react-icons/fi';
+import { FiShoppingBag, FiArrowLeft, FiVideo, FiChevronLeft, FiChevronRight } from 'react-icons/fi';
 import Image from 'next/image';
+import { useAuth } from '@/app/components/AuthProvider';
+import AddToCartButton from '@/app/components/AddToCartButton';
+// Removed AddToWishlistButton import
+import { UserActivityTracker } from '@/app/services/UserActivityTracker';
 
 interface Product {
   _id: string;
@@ -25,6 +29,8 @@ interface Product {
   concentration?: string;
   size?: number;
   gender?: string;
+  productType?: string;
+  volumeRaw?: string; // Added for unit determination
 }
 
 export default function ProductDetailPage() {
@@ -35,22 +41,28 @@ export default function ProductDetailPage() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [isWishlisted, setIsWishlisted] = useState(false);
   const [quantity, setQuantity] = useState(1);
-  const [selectedImage, setSelectedImage] = useState(0);
+  const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [isAddingToWishlist, setIsAddingToWishlist] = useState(false);
+  const { user } = useAuth();
+  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
   
   // Check user login status
   useEffect(() => {
     const token = localStorage.getItem('token');
     setIsLoggedIn(!!token);
-    
-    // If user is logged in, check if product is in wishlist
-    if (token) {
-      checkWishlistStatus();
-    }
   }, []);
+  
+  // Track product view
+  useEffect(() => {
+    if (product && !loading) {
+      UserActivityTracker.trackProductView(
+        product._id,
+        window.location.pathname,
+        user?.userId
+      );
+    }
+  }, [product, loading, user]);
   
   // Fetch product data
   useEffect(() => {
@@ -62,21 +74,28 @@ export default function ProductDetailPage() {
         const response = await fetch(`/api/products/${id}`);
         
         if (!response.ok) {
-          throw new Error('Failed to fetch product');
+          const errorText = await response.text();
+          console.error(`API error (${response.status}): ${errorText}`);
+          throw new Error(`Failed to fetch product: ${response.status} ${response.statusText}`);
         }
         
         const data = await response.json();
         
         if (data.success && data.product) {
+          
+          
+          // Get attributes safely with fallback to empty object
+          const attributes = data.product.attributes || {};
+          
           // Transform API data to match our component's format
           const productData = {
             _id: data.product._id,
             name: data.product.name,
-            description: data.product.description,
+            description: data.product.description || "No description available",
             price: data.product.price,
             discountedPrice: data.product.comparePrice || 0,
-            category: data.product.category,
-            brand: data.product.brand || 'AVIOTOLUXURY',
+            category: data.product.category || "Perfume",
+            brand: data.product.brand || 'A V I T O   S C E N T S',
             images: data.product.images ? 
               data.product.images.map((img: string) => ({ url: img })) : 
               [{ url: data.product.mainImage || 'https://placehold.co/600x800/222/fff?text=Product' }],
@@ -85,22 +104,29 @@ export default function ProductDetailPage() {
               [],
             stock: data.product.quantity || 0,
             fragrance_notes: {
-              top: data.product.attributes?.gender ? [data.product.attributes.gender] : ['Unisex'],
-              middle: data.product.attributes?.volume ? [data.product.attributes.volume] : ['50ml'],
-              base: ['Amber', 'Musk']
+              top: [data.product.gender || 'Unisex'],
+              middle: [data.product.volume || '50ml'],
+              base: data.product.subCategories && data.product.subCategories.length > 0 ? 
+                data.product.subCategories : ['Amber', 'Musk']
             },
-            concentration: 'Eau de Parfum',
-            size: parseInt(data.product.attributes?.volume?.replace(/[^0-9]/g, '') || '50'),
-            gender: data.product.attributes?.gender || 'Unisex'
+            concentration: data.product.productType || 'Eau de Parfum',
+            size: parseInt(data.product.volume?.replace(/[^0-9]/g, '') || '50'),
+            gender: data.product.gender || 'Unisex',
+            productType: data.product.productType || 'Eau de Parfum',
+            volumeRaw: data.product.volume // Store original volume for unit determination
           };
           
           setProduct(productData);
+          
+          // Fetch related products of the same productType
+          fetchRelatedProducts(data.product.productType);
         } else {
-          throw new Error('Product not found');
+          console.error('Product data invalid:', data);
+          throw new Error('Product not found or data invalid');
         }
       } catch (err) {
         console.error('Error fetching product:', err);
-        setError('Failed to load product details');
+        setError(err instanceof Error ? err.message : 'Failed to load product details');
         
         // Fallback to mock data if needed
         setProduct({
@@ -110,7 +136,7 @@ export default function ProductDetailPage() {
           price: 1499,
           discountedPrice: 1299,
           category: 'Woody',
-          brand: 'AVIOTOLUXURY',
+          brand: 'A V I T O   S C E N T S',
           stock: 10,
           images: [
             { url: 'https://placehold.co/600x800/222/fff?text=Wild+Escape' },
@@ -125,7 +151,9 @@ export default function ProductDetailPage() {
           },
           concentration: 'Eau de Parfum',
           size: 50,
-          gender: 'Unisex'
+          gender: 'Unisex',
+          productType: 'Eau de Parfum',
+          volumeRaw: '50ml' // Mock data for unit
         });
       } finally {
         setLoading(false);
@@ -136,60 +164,6 @@ export default function ProductDetailPage() {
       fetchProduct();
     }
   }, [id]);
-  
-  // Check if product is in user's wishlist
-  const checkWishlistStatus = async () => {
-    // In a real app, you would fetch the user's wishlist from an API
-    // For now, using localStorage to simulate the functionality
-    try {
-      const wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
-      setIsWishlisted(wishlist.some((item: any) => item.productId === id));
-    } catch (error) {
-      console.error('Error checking wishlist status:', error);
-    }
-  };
-  
-  // Handle add to wishlist
-  const handleToggleWishlist = async () => {
-    if (!isLoggedIn) {
-      // Redirect to login page if user is not logged in
-      router.push('/account/login?redirect=/product/' + id);
-      return;
-    }
-    
-    setIsAddingToWishlist(true);
-    
-    try {
-      // In a real app, you would call an API to update the wishlist
-      // For now, using localStorage to simulate the functionality
-      const wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
-      
-      if (isWishlisted) {
-        // Remove from wishlist
-        const updatedWishlist = wishlist.filter((item: any) => item.productId !== id);
-        localStorage.setItem('wishlist', JSON.stringify(updatedWishlist));
-        setIsWishlisted(false);
-      } else {
-        // Add to wishlist
-        if (product) {
-          const wishlistItem = {
-            productId: id,
-            name: product.name,
-            price: product.discountedPrice > 0 ? product.discountedPrice : product.price,
-            image: product.images[0]?.url || '',
-            addedAt: new Date().toISOString()
-          };
-          wishlist.push(wishlistItem);
-          localStorage.setItem('wishlist', JSON.stringify(wishlist));
-          setIsWishlisted(true);
-        }
-      }
-    } catch (error) {
-      console.error('Error updating wishlist:', error);
-    } finally {
-      setIsAddingToWishlist(false);
-    }
-  };
   
   // Handle add to cart
   const handleAddToCart = () => {
@@ -230,13 +204,29 @@ export default function ProductDetailPage() {
     window.dispatchEvent(new Event('storage'));
     
     // Optionally redirect to cart or show confirmation
-    alert('Product added to cart!');
+    
   };
   
   // Calculate discount percentage
   const discount = product && product.discountedPrice > 0 && product.price > 0
     ? Math.round(((product.price - product.discountedPrice) / product.price) * 100)
     : 0;
+  
+  const handlePreviousImage = () => {
+    if (!product || !product.images.length) return;
+    
+    setCurrentImageIndex(prevIndex => 
+      prevIndex === 0 ? product.images.length - 1 : prevIndex - 1
+    );
+  };
+  
+  const handleNextImage = () => {
+    if (!product || !product.images.length) return;
+    
+    setCurrentImageIndex(prevIndex => 
+      prevIndex === product.images.length - 1 ? 0 : prevIndex + 1
+    );
+  };
   
   // Product image gallery
   const renderImageGallery = () => {
@@ -256,69 +246,106 @@ export default function ProductDetailPage() {
     
     return (
       <div>
-        <div className="aspect-square bg-gray-50 rounded-lg mb-2 overflow-hidden">
-          {selectedImage < product.images.length ? (
+        <div className="relative aspect-square overflow-hidden">
+          {currentImageIndex < product.images.length ? (
             <Image
-              src={product.images[selectedImage]?.url || '/placeholder-image.jpg'}
-              alt={`${product.name} - Image ${selectedImage + 1}`}
+              src={product.images[currentImageIndex]?.url || '/placeholder-image.jpg'}
+              alt={`${product.name} - Image ${currentImageIndex + 1}`}
               width={600}
               height={800}
               className="w-full h-full object-cover rounded-lg"
             />
           ) : (
             <video 
-              src={product.videos[selectedImage - product.images.length]?.url} 
-              autoPlay
-              loop
-              muted={false}
-              playsInline
-              controls={false}
+              src={product.videos[currentImageIndex - product.images.length]?.url} 
+              controls
               className="w-full h-full object-cover rounded-lg"
-              onContextMenu={(e) => e.preventDefault()}
-              style={{ pointerEvents: 'none' }}
             />
+          )}
+          
+          {product.images.length > 1 && (
+            <>
+              <button 
+                onClick={handlePreviousImage}
+                className="absolute left-2 top-1/2 transform -translate-y-1/2 bg-white bg-opacity-75 p-2 rounded-full"
+                aria-label="Previous image"
+              >
+                <FiChevronLeft size={20} />
+              </button>
+              <button 
+                onClick={handleNextImage}
+                className="absolute right-2 top-1/2 transform -translate-y-1/2 bg-white bg-opacity-75 p-2 rounded-full"
+                aria-label="Next image"
+              >
+                <FiChevronRight size={20} />
+              </button>
+            </>
           )}
         </div>
         
-        <div className="grid grid-cols-4 gap-2">
-          {/* Display image thumbnails */}
-          {product.images.map((image, index) => (
-            <button
-              key={`image-${index}`}
-              onClick={() => setSelectedImage(index)}
-              className={`relative aspect-square rounded-md overflow-hidden border-2 ${
-                selectedImage === index ? 'border-black' : 'border-transparent'
-              }`}
-            >
-              <Image
-                src={image.url}
-                alt={`${product.name} - Thumbnail ${index + 1}`}
-                width={100}
-                height={100}
-                className="w-full h-full object-cover"
-              />
-            </button>
-          ))}
-          
-          {/* Display video thumbnails */}
-          {product.videos && product.videos.map((video, index) => (
-            <button
-              key={`video-${index}`}
-              onClick={() => setSelectedImage(product.images.length + index)}
-              className={`relative aspect-square rounded-md overflow-hidden border-2 ${
-                selectedImage === product.images.length + index ? 'border-black' : 'border-transparent'
-              }`}
-            >
-              <div className="w-full h-full bg-gray-200 flex items-center justify-center">
-                <FiVideo size={24} className="text-gray-600" />
-              </div>
-            </button>
-          ))}
-        </div>
+        {/* Thumbnail navigation */}
+        {product.images.length > 1 && (
+          <div className="flex space-x-2 mt-4 overflow-x-auto py-2">
+            {product.images.map((image, index) => (
+              <button 
+                key={index} 
+                onClick={() => setCurrentImageIndex(index)}
+                className={`w-16 h-16 flex-shrink-0 ${currentImageIndex === index ? 'ring-2 ring-black' : 'opacity-70'}`}
+              >
+                <Image
+                  src={image.url}
+                  alt={`Thumbnail ${index + 1}`}
+                  width={100}
+                  height={100}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     );
   };
   
+  // Fetch related products
+  const fetchRelatedProducts = async (productType: string) => {
+    try {
+      const response = await fetch(`/api/products?productType=${productType}`);
+      
+      if (!response.ok) {
+        throw new Error('Failed to fetch related products');
+      }
+      
+      const data = await response.json();
+      
+      if (data.success && data.products) {
+        // Filter out the current product and limit to 8 products
+        const filtered = data.products
+          .filter((p: any) => p._id !== id)
+          .slice(0, 8)
+          .map((p: any) => ({
+            _id: p._id,
+            name: p.name,
+            description: p.description || "No description available",
+            price: p.price,
+            discountedPrice: p.comparePrice || 0,
+            category: p.category || "Perfume",
+            brand: p.brand || 'A V I T O   S C E N T S',
+            images: p.images ? 
+              p.images.map((img: string) => ({ url: img })) : 
+              [{ url: p.mainImage || 'https://placehold.co/600x800/222/fff?text=Product' }],
+            stock: p.quantity || 0,
+            productType: p.productType || 'Eau de Parfum',
+            volumeRaw: p.volume // Store original volume for unit determination
+          }));
+        
+        setRelatedProducts(filtered);
+      }
+    } catch (error) {
+      console.error('Error fetching related products:', error);
+    }
+  };
+
   if (loading) {
     return (
       <div className="container mx-auto px-4 py-12">
@@ -381,7 +408,7 @@ export default function ProductDetailPage() {
           {/* Product Info */}
           <div className="space-y-6">
             <div>
-              <h1 className="text-3xl font-medium text-black">{product.name}</h1>
+              <h1 className="text-3xl font-medium text-black font-lastica">{product.name}</h1>
               <div className="text-sm text-gray-500 mt-1">{product.brand} | {product.concentration}</div>
             </div>
             
@@ -438,50 +465,50 @@ export default function ProductDetailPage() {
             
             {/* Actions */}
             <div className="flex flex-col space-y-3">
-              <button 
-                onClick={handleAddToCart}
-                disabled={product.stock <= 0}
-                className="bg-black text-white py-3 px-6 hover:bg-gray-900 disabled:bg-gray-400"
-              >
-                <span className="flex items-center justify-center">
-                  <FiShoppingBag className="mr-2" />
-                  Add to Cart
-                </span>
-              </button>
+              {/* Action buttons */}
+              <div className="flex flex-col md:flex-row gap-4 mt-6">
+                <AddToCartButton
+                  productId={product._id}
+                  productName={product.name}
+                  productPrice={product.discountedPrice > 0 ? product.discountedPrice : product.price}
+                  productImage={product.images[0]?.url || ''}
+                  className="bg-black text-white py-3 px-6 hover:bg-gray-800 flex-1 text-center"
+                />
+                
+                {/* Buy Now button */}
+                <button 
+                  onClick={handleAddToCart}
+                  className="border border-black py-3 px-6 hover:bg-gray-100 flex-1"
+                >
+                  Buy Now
+                </button>
+              </div>
               
-              <button 
-                onClick={handleToggleWishlist}
-                disabled={isAddingToWishlist}
-                className="border border-black py-3 px-6 hover:bg-gray-100"
-              >
-                <span className="flex items-center justify-center">
-                  <FiHeart className={`mr-2 ${isWishlisted ? 'text-red-500 fill-current' : ''}`} />
-                  {isWishlisted ? 'Remove from Wishlist' : 'Add to Wishlist'}
-                </span>
-              </button>
+              {/* Removed AddToWishlistButton */}
             </div>
             
             {/* Description */}
             <div>
               <h3 className="text-sm font-medium uppercase mb-2">Description</h3>
-              <p className="text-gray-700">{product.description}</p>
+              <p className="text-gray-700 ">{product.description}</p>
             </div>
             
             {/* Fragrance Notes */}
             {product.fragrance_notes && (
               <div>
-                <h3 className="text-sm font-medium uppercase mb-2">Fragrance Notes</h3>
+                <h3 className="text-sm font-medium uppercase mb-2">Product Attributes</h3>
                 <div className="grid grid-cols-3 gap-4">
                   <div>
-                    <h4 className="text-xs text-gray-500">Top Notes</h4>
+                    <h4 className="text-xs text-gray-500">Gender</h4>
                     <ul className="mt-1 text-sm">
                       {product.fragrance_notes.top.map((note, index) => (
                         <li key={index}>{note}</li>
                       ))}
+                      
                     </ul>
                   </div>
                   <div>
-                    <h4 className="text-xs text-gray-500">Middle Notes</h4>
+                    <h4 className="text-xs text-gray-500">Volume</h4>
                     <ul className="mt-1 text-sm">
                       {product.fragrance_notes.middle.map((note, index) => (
                         <li key={index}>{note}</li>
@@ -489,11 +516,12 @@ export default function ProductDetailPage() {
                     </ul>
                   </div>
                   <div>
-                    <h4 className="text-xs text-gray-500">Base Notes</h4>
+                    <h4 className="text-xs text-gray-500">Fragrance</h4>
                     <ul className="mt-1 text-sm">
                       {product.fragrance_notes.base.map((note, index) => (
                         <li key={index}>{note}</li>
                       ))}
+                      
                     </ul>
                   </div>
                 </div>
@@ -507,7 +535,18 @@ export default function ProductDetailPage() {
                 <tbody>
                   <tr>
                     <td className="py-2 text-gray-500">Size</td>
-                    <td className="py-2">{product.size} ml</td>
+                    <td className="py-2">
+                      {product.size}
+                      {(() => {
+                        // Try to get the original unit from data.product.volume
+                        // We don't have direct access to data.product.volume here, but we can store it in the product object
+                        // So, let's add 'volumeRaw' to the product object in fetchProduct
+                        // For now, fallback to 'ml' if not available
+                        // @ts-ignore
+                        const unit = product.volumeRaw?.toLowerCase().includes('gm') ? ' Gm' : ' ml';
+                        return unit;
+                      })()}
+                    </td>
                   </tr>
                   <tr>
                     <td className="py-2 text-gray-500">Concentration</td>
@@ -531,6 +570,88 @@ export default function ProductDetailPage() {
           </div>
         </div>
       </div>
+      
+      {/* Related Products Section */}
+      {relatedProducts.length > 0 && (
+        <div className="mt-16 pb-20 border-t border-gray-200 pt-8">
+          <div className="container mx-auto px-4">
+            <h2 className="text-2xl text-center font-medium text-black mb-8">
+              Related Products
+            </h2>
+            
+            <div className="grid grid-cols-2 md:grid-cols-4  gap-6">
+              {relatedProducts.slice(0, 8).map((relatedProduct) => (
+                <div key={relatedProduct._id} className="h-full flex flex-col bg-[#F5E9DA] border border-gray-200 shadow-sm hover:shadow-lg transition-all duration-300">
+                  <div className="relative overflow-hidden group">
+                    <Link href={`/product/${relatedProduct._id}`}>
+                      <Image 
+                        src={relatedProduct.images[0]?.url || '/placeholder-image.jpg'} 
+                        alt={relatedProduct.name}
+                        width={300}
+                        height={400}
+                        className="w-full h-64 object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                      />
+                    </Link>
+                    {relatedProduct.discountedPrice > 0 && (
+                      <div className="absolute top-2 left-2 bg-black text-white text-xs font-bold px-2 py-1 rounded">
+                        ON SALE
+                      </div>
+                    )}
+                  </div>
+                  <div className="p-4 flex-grow flex flex-col">
+                    <div className="relative mb-1">
+                      <h3 className="font-medium text-sm font-lastica">
+                        <Link href={`/product/${relatedProduct._id}`} className="hover:text-gray-700 font-lastica">
+                          {relatedProduct.name}
+                        </Link>
+                      </h3>
+                      {relatedProduct.volumeRaw && (
+                        <span className="absolute top-0 right-0 text-xs bg-white px-2 py-0.5 rounded shadow border border-gray-200 font-semibold">
+                          {relatedProduct.volumeRaw}
+                        </span>
+                      )}
+                      {!relatedProduct.volumeRaw && (
+                        <span className="absolute top-0 right-0 text-xs bg-white px-2 py-0.5 rounded shadow border border-gray-200 font-semibold">
+                          ml
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-gray-600 mb-1">{relatedProduct.productType}</p>
+                    
+                    <div className="mt-auto flex justify-between pb-2 items-center">
+                      <div className="flex items-baseline">
+                        {relatedProduct.discountedPrice > 0 ? (
+                          <>
+                            <span className="text-sm font-bold text-red-600">₹{relatedProduct.discountedPrice.toFixed(2)}</span>
+                            <span className="text-xs text-gray-400 line-through ml-2">
+                              MRP ₹{relatedProduct.price.toFixed(2)}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-sm font-bold">₹{relatedProduct.price.toFixed(2)}</span>
+                        )}
+                      </div>
+                      
+                    </div>
+                    <AddToCartButton
+                      productId={relatedProduct._id}
+                      productName={relatedProduct.name}
+                      productPrice={relatedProduct.discountedPrice > 0 ? relatedProduct.discountedPrice : relatedProduct.price}
+                      productImage={relatedProduct.images[0]?.url || ''}
+                      className="w-full bg-black text-white py-2 px-4 rounded mb-2 hover:bg-gray-800 text-xs"
+                      showIcon={true}
+                    />
+                  </div>
+
+                </div>
+                
+              ))}
+
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 } 

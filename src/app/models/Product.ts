@@ -10,8 +10,20 @@ export interface IProductBase {
   images: string[];
   videos?: string[];
   mainImage: string;
+  
+  // New categorization fields
+  productType: string;
   category: string;
-  subcategory?: mongoose.Types.ObjectId;
+  subCategories: string[];
+  volume: string;
+  gender: string; // Added gender field
+  
+  // Marketing flags
+  isBestSelling: boolean;
+  isNewArrival: boolean;
+  isBestBuy: boolean;
+  
+  // Keep existing fields
   brand?: string;
   sku: string;
   quantity: number;
@@ -80,7 +92,6 @@ const ProductSchema = new Schema({
   slug: {
     type: String,
     required: true,
-    unique: true,
     lowercase: true,
     trim: true
   },
@@ -110,10 +121,46 @@ const ProductSchema = new Schema({
     type: String,
     required: [true, 'Please provide a main product image']
   },
+  
+  // New categorization fields
+  productType: {
+    type: String,
+    required: [true, 'Please select a product type'],
+    enum: ['Perfumes', 'Aesthetic Attars', 'Air Fresheners', 'Waxfume (Solid)']
+  },
   category: {
     type: String,
     required: [true, 'Please select a category']
   },
+  subCategories: {
+    type: [String],
+    default: []
+  },
+  volume: {
+    type: String,
+    required: [true, 'Please select a volume']
+  },
+  gender: {
+    type: String,
+    enum: ['Male', 'Female', 'Unisex'],
+    default: 'Unisex'
+  },
+  
+  // Marketing flags
+  isBestSelling: {
+    type: Boolean,
+    default: false
+  },
+  isNewArrival: {
+    type: Boolean,
+    default: false
+  },
+  isBestBuy: {
+    type: Boolean,
+    default: false
+  },
+  
+  // Keep existing fields
   subcategory: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'SubCategory'
@@ -179,8 +226,13 @@ const ProductSchema = new Schema({
 
 // Create indexes for better performance
 ProductSchema.index({ name: 'text', description: 'text' });
+ProductSchema.index({ productType: 1 });
 ProductSchema.index({ category: 1 });
+ProductSchema.index({ gender: 1 });
 ProductSchema.index({ price: 1 });
+ProductSchema.index({ isBestSelling: 1 });
+ProductSchema.index({ isNewArrival: 1 });
+ProductSchema.index({ isBestBuy: 1 });
 ProductSchema.index({ featured: 1 });
 ProductSchema.index({ isNewProduct: 1 }); // Updated index name
 ProductSchema.index({ onSale: 1 });

@@ -1,71 +1,146 @@
-// This file can only be used in Server Components and API Routes
-import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
-import { decrypt } from './auth-utils';
+import * as jose from 'jose';
+import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
+import { connectToDatabase } from './db-connect';
+import User from '../models/User';
 
-// Get session from server-side cookies
-export async function getServerSession() {
+// Secret used for JWT signing
+const getSecret = () => {
+  const secretKey = process.env.JWT_SECRET || 'fallback_jwt_secret_for_development_only';
+  
+  return new TextEncoder().encode(secretKey);
+};
+
+// Token expiration time (24 hours)
+export const expTime = '24h';
+// Token expiration in milliseconds (24 hours)
+export const TOKEN_EXPIRY = 24 * 60 * 60 * 1000; // 24 hours in milliseconds
+
+const JWT_SECRET = process.env.JWT_SECRET || 'fallback_jwt_secret_for_development_only';
+const ADMIN_JWT_SECRET = process.env.ADMIN_JWT_SECRET || 'fallback_admin_jwt_secret_for_development_only';
+
+/**
+ * Generate a JWT token containing user data
+ */
+export async function encrypt(payload: any) {
   try {
-    console.log('Getting server session');
-    // In Next.js 15+, cookies() is async, but in earlier versions it was sync
-    // We'll handle it safely by always using .get() directly
-    const cookieStore = cookies();
-    const tokenCookie = cookieStore.get('token');
+    const secret = getSecret();
     
-    if (!tokenCookie) {
-      console.log('No token cookie found');
-      return null;
-    }
+    const token = await new jose.SignJWT(payload)
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setExpirationTime(expTime)
+      .sign(secret);
     
-    const token = tokenCookie.value;
-    if (!token) {
-      console.log('Token cookie has no value');
-      return null;
-    }
-    
-    // Verify and decrypt token
-    console.log('Decrypting token');
-    const payload = await decrypt(token);
-    
-    if (!payload) {
-      console.log('Invalid token payload');
-      return null;
-    }
-    
-    console.log('Valid session found for user:', payload.email);
-    // Return user data
-    return {
-      userId: payload.userId,
-      name: payload.name,
-      email: payload.email,
-      role: payload.role
-    };
+    return token;
   } catch (error) {
-    console.error('Error getting server session:', error);
+    console.error('Token generation error:', error);
+    throw new Error('Failed to generate token');
+  }
+}
+
+/**
+ * Verify and decode a JWT token
+ */
+export async function decrypt(token: string) {
+  try {
+    const secret = getSecret();
+    const { payload } = await jose.jwtVerify(token, secret);
+    return payload;
+  } catch (error) {
     return null;
   }
 }
 
-// Server-side authentication check with redirect
-export async function requireAuthentication(redirectTo = '/login') {
-  const session = await getServerSession();
-  
-  if (!session) {
-    console.log('Authentication required, redirecting to:', redirectTo);
-    redirect(redirectTo);
+/**
+ * Verify if a JWT token is valid and not expired
+ */
+export async function isValidToken(token: string) {
+  try {
+    const decoded = await decrypt(token);
+    return !!decoded;
+  } catch (error) {
+    return false;
   }
-  
-  return session;
 }
 
-// Server-side admin check with redirect
-export async function requireAdmin(redirectTo = '/') {
-  const session = await getServerSession();
-  
-  if (!session || session.role !== 'admin') {
-    console.log('Admin access required, redirecting to:', redirectTo);
-    redirect(redirectTo);
+/**
+ * Get user details from a JWT token
+ */
+export async function getUserFromToken(token: string) {
+  try {
+    const decoded = await decrypt(token);
+    if (!decoded) return null;
+    
+    return {
+      userId: decoded.userId,
+      name: decoded.name,
+      email: decoded.email,
+      role: decoded.role
+    };
+  } catch (error) {
+    return null;
   }
-  
-  return session;
+}
+
+// Generate JWT token for users
+export async function generateToken(payload: any) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+}
+
+// Generate JWT token for admin
+export async function generateAdminToken(payload: any) {
+  return jwt.sign(payload, ADMIN_JWT_SECRET, { expiresIn: '1d' });
+}
+
+// Verify user token
+export async function verifyToken(token: string) {
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET) as { id: string };
+    
+    // Connect to database
+    await connectToDatabase();
+    
+    // Find user by ID
+    const user = await User.findById(decoded.id).select('-password');
+    
+    if (!user) {
+      return null;
+    }
+    
+    return user;
+  } catch (error) {
+    return null;
+  }
+}
+
+// Verify admin token
+export async function verifyAdminToken(token: string): Promise<boolean> {
+  try {
+    // First verify with jose
+    const secret = getSecret();
+    const { payload } = await jose.jwtVerify(token, secret);
+    
+    if (!payload || payload.role !== 'admin') {
+      return false;
+    }
+    
+    // Connect to database if needed for additional verification
+    // This step could be added for extra security
+    
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+// Hash password
+export async function hashPassword(password: string) {
+  const salt = await bcrypt.genSalt(10);
+  return bcrypt.hash(password, salt);
+}
+
+// Compare passwords
+export async function comparePasswords(password: string, hashedPassword: string) {
+  return bcrypt.compare(password, hashedPassword);
 } 

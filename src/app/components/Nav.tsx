@@ -1,13 +1,12 @@
 'use client';
 
-import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useRef } from 'react';
-import { FiUser, FiShoppingBag, FiHeart, FiSearch, FiLogOut, FiX, FiMenu, FiChevronDown } from 'react-icons/fi';
-import { useAuth } from './AuthProvider';
+import { useRouter, usePathname } from 'next/navigation';
+import Link from 'next/link';
+import { FiMenu, FiX, FiChevronDown, FiSearch, FiShoppingBag, FiMoreVertical, FiArrowLeft } from 'react-icons/fi';
 import MiniCartWithModal from './MiniCartWithModal';
 
-// Define types for nav item settings
+// Define interfaces for component props and state
 interface NavItem {
   id: string;
   name: string;
@@ -22,135 +21,134 @@ interface StoreComponent {
   description: string;
 }
 
+interface DropdownItem {
+  name: string;
+  path: string;
+}
+
+interface NavigationItem {
+  id: string;
+  name: string;
+  path: string;
+  hasDropdown: boolean;
+  dropdownItems?: DropdownItem[];
+}
+
+// Define a type for the navigation items state
+interface NavItems {
+  [key: string]: boolean;
+  home: boolean;
+  collection: boolean;
+  perfumes: boolean;
+  him: boolean;
+  her: boolean;
+  unisex: boolean;
+  attars: boolean;
+  fresheners: boolean;
+  waxfume: boolean;
+  about: boolean;
+  track: boolean;
+  contact: boolean;
+}
+
+// Define a type for component settings
+interface ComponentSettings {
+  [key: string]: boolean;
+  search: boolean;
+  miniCart: boolean;
+  announcement: boolean;
+}
+
 export default function Nav() {
-  const pathname = usePathname();
   const router = useRouter();
-  const { user, isAuthenticated, logout } = useAuth();
-  const [cartItemsCount, setCartItemsCount] = useState(0);
-  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const pathname = usePathname();
+  
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [showAnnouncement, setShowAnnouncement] = useState(true);
-  const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [miniCartOpen, setMiniCartOpen] = useState(false);
-  const accountDropdownRef = useRef<HTMLDivElement>(null);
+  const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
+  const [cartItemsCount, setCartItemsCount] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
   
-  // State for admin-configured settings
-  const [navItems, setNavItems] = useState<Record<string, boolean>>({
+  // Refs for dropdown elements
+  const dropdownRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  
+  // Store navigation items
+  const [navItems, setNavItems] = useState<NavItems>({
     home: true,
+    collection: true,
     perfumes: true,
-    discovery: true,
-    bundle: true,
-    gifting: true,
-    combos: true,
-    "new-arrivals": true,
+    him: true,
+    her: true,
+    unisex: true,
+    attars: true,
+    fresheners: true,
+    waxfume: true,
     about: true,
-    track: true
+    track: true,
+    contact: true
   });
   
-  const [componentSettings, setComponentSettings] = useState<Record<string, boolean>>({
-    announcement: true,
-    search: true
+  // Store component settings
+  const [componentSettings, setComponentSettings] = useState<ComponentSettings>({
+    search: true,
+    miniCart: true,
+    announcement: true
   });
   
-  // Load settings from localStorage
+  // Fetch layout settings from API
   useEffect(() => {
-    try {
-      // Load navigation settings
-      const savedNavItems = localStorage.getItem('store_nav_settings');
-      if (savedNavItems) {
-        const parsedItems = JSON.parse(savedNavItems);
-        const navMap: Record<string, boolean> = {};
-        parsedItems.forEach((item: NavItem) => {
-          navMap[item.id] = item.enabled;
-        });
-        setNavItems(navMap);
-      }
-      
-      // Load component settings
-      const savedComponents = localStorage.getItem('store_component_settings');
-      if (savedComponents) {
-        const parsedComponents = JSON.parse(savedComponents);
-        const componentMap: Record<string, boolean> = {};
-        parsedComponents.forEach((component: StoreComponent) => {
-          componentMap[component.id] = component.enabled;
-        });
-        
-        // Apply component settings (e.g., hide announcement bar if disabled)
-        if (componentMap.announcement !== undefined) {
-          setShowAnnouncement(componentMap.announcement);
-        }
-        
-        setComponentSettings(componentMap);
-      }
-    } catch (error) {
-      console.error('Error loading navigation settings:', error);
-    }
-  }, []);
-  
-  // Fetch cart items count
-  useEffect(() => {
-    const getCartCount = () => {
+    const fetchLayoutSettings = async () => {
       try {
-        if (isAuthenticated) {
-          console.log("Getting cart count for authenticated user");
-          // For authenticated users, fetch from server
-          fetch('/api/cart', {
-            credentials: 'include',
-            headers: {
-              'Cache-Control': 'no-cache'
-            }
-          })
-          .then(response => {
-            if (!response.ok) {
-              throw new Error(`Failed to fetch cart: ${response.status}`);
-            }
-            return response.json();
-          })
-          .then(data => {
-            if (data.success && data.cart && Array.isArray(data.cart.items)) {
-              const serverCount = data.cart.items.reduce((total: number, item: any) => total + item.quantity, 0);
-              console.log("Server cart count:", serverCount);
-              setCartItemsCount(serverCount);
-            } else {
-              // If server returns empty cart, check localStorage as fallback
-              checkLocalStorageCart();
-            }
-          })
-          .catch(error => {
-            console.error('Error fetching cart count:', error);
-            // Use localStorage count as fallback
-            checkLocalStorageCart();
-          });
-        } else {
-          // For non-authenticated users, use localStorage
-          checkLocalStorageCart();
+        const response = await fetch('/api/layout/products');
+        if (response.ok) {
+          const data = await response.json();
+          
+          // Update navigation items based on API response
+          if (data.navItems) {
+            setNavItems(prev => ({
+              ...prev,
+              ...data.navItems
+            }));
+          }
+          
+          // Update component settings based on API response
+          if (data.components) {
+            setComponentSettings(prev => ({
+              ...prev,
+              ...data.components
+            }));
+          }
         }
       } catch (error) {
-        console.error('Error in getCartCount:', error);
-        setCartItemsCount(0);
+        console.error('Error fetching layout settings:', error);
       }
     };
     
-    // Helper function to check localStorage cart
-    const checkLocalStorageCart = () => {
+    fetchLayoutSettings();
+  }, []);
+  
+  // Get cart items count from localStorage
+  useEffect(() => {
+    const getCartCount = () => {
       try {
-        const cart = localStorage.getItem('cart');
-        if (cart) {
-          const parsedCart = JSON.parse(cart);
+        const storedCart = localStorage.getItem('cart');
+        if (storedCart) {
+          const parsedCart = JSON.parse(storedCart);
           if (Array.isArray(parsedCart)) {
-            // Count total items including quantities
-            const count = parsedCart.reduce((total: number, item: any) => total + item.quantity, 0);
-            console.log("localStorage cart count:", count);
-            setCartItemsCount(count);
+            // Count total items in cart
+            const totalItems = parsedCart.reduce((sum, item) => sum + (item.quantity || 1), 0);
+            setCartItemsCount(totalItems);
           } else {
             setCartItemsCount(0);
           }
         } else {
           setCartItemsCount(0);
         }
-      } catch (parseError) {
-        console.error('Error parsing localStorage cart:', parseError);
+      } catch (error) {
+        console.error('Error loading cart count:', error);
         setCartItemsCount(0);
       }
     };
@@ -158,614 +156,570 @@ export default function Nav() {
     // Initial count
     getCartCount();
     
-    // Set up event listeners
+    // Listen for storage changes
     const handleStorageChange = () => {
-      console.log('Storage event detected in Nav, updating cart count');
       getCartCount();
     };
     
     window.addEventListener('storage', handleStorageChange);
     
-    // Add a timer to periodically check cart count (every 5 seconds)
-    const intervalId = setInterval(getCartCount, 5000);
+    // Also listen for custom events
+    window.addEventListener('cart-updated', handleStorageChange);
     
     return () => {
       window.removeEventListener('storage', handleStorageChange);
-      clearInterval(intervalId);
-    };
-  }, [isAuthenticated]);
-
-  // Handle clicks outside the dropdown
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (accountDropdownRef.current && !accountDropdownRef.current.contains(event.target as Node)) {
-        setAccountDropdownOpen(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('cart-updated', handleStorageChange);
     };
   }, []);
   
-  // Listen for custom event to open mini cart
+  // Handle clicks outside dropdown
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (activeDropdown && 
+          dropdownRefs.current[activeDropdown] && 
+          !dropdownRefs.current[activeDropdown]?.contains(event.target as Node)) {
+        setActiveDropdown(null);
+      }
+    };
+    
+    document.addEventListener('mousedown', handleClickOutside);
+    
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [activeDropdown]);
+  
+  // Focus search input when search is opened
+  useEffect(() => {
+    if (searchOpen && searchInputRef.current) {
+      searchInputRef.current.focus();
+    }
+  }, [searchOpen]);
+  
+  // Handle open mini cart from other components
   useEffect(() => {
     const handleOpenMiniCart = () => {
       setMiniCartOpen(true);
     };
     
-    // Check for localStorage flag to open checkout modal
+    window.addEventListener('open-minicart', handleOpenMiniCart);
+    
     const checkForCheckoutFlag = () => {
       try {
-        const openCheckoutModal = localStorage.getItem('open_checkout_modal');
-        if (openCheckoutModal === 'true') {
+        const checkoutComplete = localStorage.getItem('checkout_complete');
+        if (checkoutComplete === 'true') {
           // Clear the flag
-          localStorage.removeItem('open_checkout_modal');
-          // Open mini cart
+          localStorage.removeItem('checkout_complete');
+          
+          // Show mini cart with success message
           setMiniCartOpen(true);
         }
       } catch (error) {
-        console.error('Error checking localStorage for checkout flag:', error);
+        console.error('Error checking checkout flag:', error);
       }
     };
     
-    // Check when component mounts
+    // Check for checkout flag on mount
     checkForCheckoutFlag();
     
-    window.addEventListener('openMiniCart', handleOpenMiniCart);
-    // Also listen for storage events in case the flag is set from another tab
+    // Also check when storage changes
     window.addEventListener('storage', checkForCheckoutFlag);
     
     return () => {
-      window.removeEventListener('openMiniCart', handleOpenMiniCart);
+      window.removeEventListener('open-minicart', handleOpenMiniCart);
       window.removeEventListener('storage', checkForCheckoutFlag);
     };
   }, []);
   
-  const handleLogoutClick = () => {
-    // Show the custom logout confirmation modal
-    setShowLogoutModal(true);
-    // Close the account dropdown
-    setAccountDropdownOpen(false);
-  };
-  
-  const handleLogout = () => {
-    // Close the modal
-    setShowLogoutModal(false);
+  // Disable background scrolling when mobile menu is open
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      // Save the current scroll position
+      const scrollY = window.scrollY;
+      document.body.style.position = 'fixed';
+      document.body.style.top = `-${scrollY}px`;
+      document.body.style.width = '100%';
+    } else {
+      // Restore scroll position when menu is closed
+      const scrollY = document.body.style.top;
+      document.body.style.position = '';
+      document.body.style.top = '';
+      document.body.style.width = '';
+      if (scrollY) {
+        window.scrollTo(0, parseInt(scrollY || '0', 10) * -1);
+      }
+    }
     
-    // Use the logout function from auth context
-    logout();
-  };
+    return () => {
+      // Clean up in case component unmounts while menu is open
+      document.body.style.position = '';
+      document.body.style.top = '';
+      document.body.style.width = '';
+    };
+  }, [mobileMenuOpen]);
   
-  const cancelLogout = () => {
-    // Close the modal without logging out
-    setShowLogoutModal(false);
-  };
-
   const toggleMobileMenu = () => {
     setMobileMenuOpen(!mobileMenuOpen);
+    setMobileOptionsOpen(false);
+  };
+  
+  const toggleMobileOptions = () => {
+    setMobileOptionsOpen(!mobileOptionsOpen);
   };
   
   const toggleSearch = () => {
     setSearchOpen(!searchOpen);
   };
-
-  const toggleAccountDropdown = () => {
-    setAccountDropdownOpen(!accountDropdownOpen);
+  
+  const handleDropdownHover = (id: string) => {
+    setActiveDropdown(id);
+  };
+  
+  const handleDropdownLeave = () => {
+    setActiveDropdown(null);
+  };
+  
+  const toggleDropdown = (id: string) => {
+    setActiveDropdown(activeDropdown === id ? null : id);
   };
   
   const toggleMiniCart = () => {
     setMiniCartOpen(!miniCartOpen);
   };
   
+  // Handle search form submission
+  const handleSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (searchQuery.trim()) {
+      router.push(`/search?q=${encodeURIComponent(searchQuery)}&type=all`);
+      setSearchOpen(false);
+      setSearchQuery('');
+    }
+  };
+  
+  // Handle category search
+  const handleCategorySearch = (category: string) => {
+    router.push(`/search?q=${encodeURIComponent(searchQuery)}&type=category&category=${encodeURIComponent(category)}`);
+    setSearchOpen(false);
+    setSearchQuery('');
+  };
+  
+  // Navigation items configuration
+  const navigationItems: NavigationItem[] = [
+    {
+      id: 'home',
+      name: 'HOME',
+      path: '/store-routes',
+      hasDropdown: true,
+      dropdownItems: [
+        { name: 'Best Selling', path: '/best-selling' },
+        { name: 'New Arrivals', path: '/new-arrivals' },
+        { name: 'Best Buy', path: '/best-buy' },
+        { name: 'Him', path: '/him' },
+        { name: 'Her', path: '/her' },
+        { name: 'Unisex', path: '/unisex' }
+      ]
+    },
+    // {
+    //   id: 'collection',
+    //   name: 'Collection',
+    //   path: '/collection',
+    //   hasDropdown: false,
+
+    // },
+    {
+      id: 'perfumes',
+      name: 'Perfumes',
+      path: '/perfumes',
+      hasDropdown: true,
+      dropdownItems: [
+
+ 
+        {
+          name: 'Luxury Collection',
+          path: '/perfumes/luxury'
+        },
+        {
+          name: 'Premium Collection',
+          path: '/perfumes/premium'
+        },
+        {
+          name: 'Value For Money',
+          path: '/perfumes/value-for-money'
+        },
+        {
+          name: 'Combo Offers',
+          path: '/perfumes/combo'
+        }
+      ]
+    },
+    {
+      id: 'attars',
+      name: 'Aesthetic Attars',
+      path: '/aesthetic-attars',
+      hasDropdown: true,
+      dropdownItems: [
+
+        {
+          name: 'Premium Attars',
+          path: '/aesthetic-attars/premium'
+        },
+        {
+          name: 'Luxury Attars',
+          path: '/aesthetic-attars/luxury'
+        },
+        {
+          name: 'Combo Offers',
+          path: '/aesthetic-attars/combo'
+        }
+      ]
+    },
+    {
+      id: 'fresheners',
+      name: 'Air Fresheners',
+      path: '/air-fresheners',
+      hasDropdown: true,
+      dropdownItems: [
+
+        {
+          name: 'Car Fresheners',
+          path: '/air-fresheners/car'
+        },
+        {
+          name: 'Room Fresheners',
+          path: '/air-fresheners/room'
+        }
+      ]
+    },
+    {
+      id: 'waxfume',
+      name: 'Waxfume',
+      path: '/waxfume',
+      hasDropdown: false
+    },
+    {
+      id: 'about',
+      name: 'Our Story',
+      path: '/about-us',
+      hasDropdown: false
+    },
+    {
+      id: 'contact',
+      name: 'Contact Us',
+      path: '/contact',
+      hasDropdown: false
+    }
+  ];
+  
+  // Get all categories for search
+  const searchCategories = [
+    { name: 'Perfumes', id: 'perfumes' },
+    { name: 'Attars', id: 'attars' },
+    { name: 'Air Fresheners', id: 'fresheners' },
+    { name: 'Waxfume', id: 'waxfume' }
+  ];
+  
   return (
     <>
-      {/* Mini Cart Component */}
-      <MiniCartWithModal isOpen={miniCartOpen} onClose={() => setMiniCartOpen(false)} />
-      
-      {/* Logout Confirmation Modal */}
-      {showLogoutModal && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black bg-opacity-50">
-          <div className="bg-white rounded-lg w-80 p-6 shadow-xl">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-lg font-medium">Confirm Logout</h3>
-              <button 
-                onClick={cancelLogout}
-                className="text-gray-400 hover:text-black"
-              >
-                <FiX size={20} />
-              </button>
-            </div>
-            <p className="text-gray-600 mb-6">Are you sure you want to logout?</p>
-            <div className="flex justify-end space-x-3">
-              <button
-                onClick={cancelLogout}
-                className="px-4 py-2 bg-gray-200 text-gray-800 hover:bg-gray-300"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleLogout}
-                className="px-4 py-2 bg-black text-white hover:bg-gray-800"
-              >
-                Logout
-              </button>
-            </div>
-          </div>
+      {/* Announcement Bar */}
+      {componentSettings.announcement && (
+        <div className="bg-black text-white text-center py-2 text-sm">
+          Free shipping on orders above ₹500
         </div>
       )}
       
-      {/* Announcement Bar - Only show if enabled in admin settings */}
-      {showAnnouncement && componentSettings.announcement && (
-        <div className="bg-black text-white py-2 overflow-hidden">
-          <div className="relative flex overflow-x-hidden">
-            <div className="animate-marquee whitespace-nowrap py-1 text-xs font-medium">
-              <span className="mx-4">USE CODE SMELLGOOD5 FOR EXTRA 5% OFF ON ALL PREPAID ORDERS</span>
-              <span className="mx-4">•</span>
-              <span className="mx-4">USE CODE SMELLGOOD5 FOR EXTRA 5% OFF ON ALL PREPAID ORDERS</span>
-              <span className="mx-4">•</span>
-              <span className="mx-4">USE CODE SMELLGOOD5 FOR EXTRA 5% OFF ON ALL PREPAID ORDERS</span>
+      <header className="bg-white shadow-sm sticky top-0 z-30">
+        <div className="container mx-auto px-4 flex flex-col items-center">
+          {/* Top Row: Search | Logo | Cart */}
+          <div className="w-full flex items-center justify-between py-2 xs:py-4">
+            {/* Search Bar (left) */}
+            <div className="flex-1 flex justify-start">
+              {componentSettings.search && (
+                <button
+                  onClick={toggleSearch}
+                  className="text-gray-700 hover:text-black relative p-2 rounded-full hover:bg-gray-100 transition-all duration-300 transform hover:scale-110"
+                  aria-label="Search"
+                >
+                  <FiSearch size={20} />
+                </button>
+              )}
             </div>
-            <div className="absolute top-0 animate-marquee whitespace-nowrap py-1 text-xs font-medium" style={{ animationDelay: '1.s' }}>
-              <span className="mx-4">USE CODE SMELLGOOD5 FOR EXTRA 5% OFF ON ALL PREPAID ORDERS</span>
-              <span className="mx-4">•</span>
-              <span className="mx-4">USE CODE SMELLGOOD5 FOR EXTRA 5% OFF ON ALL PREPAID ORDERS</span>
-              <span className="mx-4">•</span>
-              <span className="mx-4">USE CODE SMELLGOOD5 FOR EXTRA 5% OFF ON ALL PREPAID ORDERS</span>
-            </div>
-          </div>
-          <button 
-            onClick={() => setShowAnnouncement(false)}
-            className="absolute right-4 top-2 text-white z-10"
-            aria-label="Close announcement"
-          >
-            <FiX size={18} />
-          </button>
-        </div>
-      )}
-      
-      {/* Navigation */}
-      <header className="bg-white border-b border-gray-200">
-        <div className="container mx-auto px-4">
-          {/* Top Navigation Bar */}
-          <div className="flex justify-between items-center py-4">
-            {/* Search Icon */}
-            <div className="w-1/3 flex items-center">
-              <button 
-                onClick={toggleSearch}
-                className="text-black p-2"
-                aria-label="Search"
-              >
-                <FiSearch size={20} />
-              </button>
-            </div>
-            
-            {/* Logo */}
-            <div className="w-1/3 flex justify-center">
-              <Link href="/" className="text-2xl font-bold tracking-tight">
-                AVIOTOLUXURY
+            {/* Logo (center) */}
+            <div className="flex-shrink-0 flex flex-col items-center">
+              <Link href="/store-routes" className="flex gap-2 items-center">
+                <img
+                  src="/avito3-16.png"
+                  alt="A V I T O   S C E N T S"
+                  className="h-12 xs:h-16 sm:h-20 w-auto"
+                />
               </Link>
             </div>
-            
-            {/* User Icons */}
-            <div className="w-1/3 flex items-center justify-end space-x-4">
-              {/* Account dropdown for logged-in users */}
-              {isAuthenticated ? (
-                <div className="relative" ref={accountDropdownRef}>
-                  <button 
-                    onClick={toggleAccountDropdown}
-                    className="flex items-center p-2 text-gray-600 hover:text-black"
-                    aria-label="Account"
+            {/* Cart (right) */}
+            <div className="flex-1 flex justify-end items-center space-x-4">
+              {componentSettings.miniCart && (
+                <button
+                  onClick={toggleMiniCart}
+                  className="text-gray-700 hover:text-black relative p-2 rounded-full hover:bg-gray-100 transition-all duration-300 transform hover:scale-110"
+                  aria-label="Cart"
+                >
+                  <FiShoppingBag size={20} />
+                  {cartItemsCount > 0 && (
+                    <span className="absolute -top-2 -right-2 bg-black text-white text-xs rounded-full h-5 w-5 flex items-center justify-center transition-transform duration-300 animate-pulse">
+                      {cartItemsCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              {/* Mobile menu options */}
+              <div className="md:hidden relative">
+                <button
+                  onClick={toggleMobileOptions}
+                  className="text-gray-700 hover:text-black p-2 rounded-full hover:bg-gray-100 transition-all duration-300"
+                  aria-label="Options"
+                >
+                  <FiMoreVertical size={24} />
+                </button>
+                
+                {mobileOptionsOpen && (
+                  <div className="absolute right-0 top-full mt-2 w-48 bg-white shadow-lg rounded-md overflow-hidden z-50">
+                    <div className="py-2">
+                      <button
+                        onClick={toggleMobileMenu}
+                        className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-black flex items-center"
+                      >
+                        {mobileMenuOpen ? <FiX className="mr-2" size={16} /> : <FiMenu className="mr-2" size={16} />}
+                        {mobileMenuOpen ? 'Close Menu' : 'Menu'}
+                      </button>
+                      {navItems.track && (
+                        <Link
+                          href="/order-tracking"
+                          className="block w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-black"
+                          onClick={() => setMobileOptionsOpen(false)}
+                        >
+                          Track Order
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Navigation Bar (below logo row) */}
+          <nav className="hidden md:flex items-center space-x-6 justify-center w-full pb-2">
+            {navigationItems.map((item) => 
+              navItems[item.id] ? (
+                <div 
+                  key={item.id}
+                  className="relative group"
+                  ref={(el) => {
+                    dropdownRefs.current[item.id] = el;
+                  }}
+                  onMouseEnter={() => item.hasDropdown && handleDropdownHover(item.id)}
+                  onMouseLeave={handleDropdownLeave}
+                >
+                  <div 
+                    className={`flex items-center font-medium cursor-pointer relative 
+                      ${pathname === item.path || pathname?.startsWith(item.path + '/') 
+                        ? 'text-black' 
+                        : 'text-gray-700 hover:text-black'}
+                      ${pathname === item.path || pathname?.startsWith(item.path + '/') 
+                        ? 'after:absolute after:bottom-[-4px] after:left-0 after:w-full after:h-[2px] after:bg-black' 
+                        : 'after:absolute after:bottom-[-4px] after:left-0 after:w-0 after:h-[2px] after:bg-black after:transition-all after:duration-300 hover:after:w-full'
+                      }`}
+                    onClick={() => {
+                      if (item.hasDropdown) {
+                        toggleDropdown(item.id);
+                        router.push(item.path);
+                      } else {
+                        router.push(item.path);
+                      }
+                    }}
                   >
-                    <FiUser size={20} />
-                    <FiChevronDown size={16} className={`ml-1 transition-transform ${accountDropdownOpen ? 'transform rotate-180' : ''}`} />
-                  </button>
-                  
-                  {accountDropdownOpen && (
-                    <div className="absolute right-0 top-full mt-1 w-48 bg-white border border-gray-200 rounded-md shadow-lg z-50">
-                      <div className="p-3 border-b border-gray-100">
-                        <p className="font-medium text-sm">{user?.name || 'User'}</p>
-                        <p className="text-xs text-gray-500 truncate">{user?.email || 'user@example.com'}</p>
-                      </div>
-                      <div className="py-1">
-                        <Link 
-                          href="/account" 
-                          className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                          onClick={() => setAccountDropdownOpen(false)}
-                        >
-                          My Profile
-                        </Link>
-                        <Link 
-                          href="/account/orders" 
-                          className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                          onClick={() => setAccountDropdownOpen(false)}
-                        >
-                          My Orders
-                        </Link>
-                        <Link 
-                          href="/account/wishlist" 
-                          className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100"
-                          onClick={() => setAccountDropdownOpen(false)}
-                        >
-                          My Wishlist
-                        </Link>
-                        <button
-                          onClick={handleLogoutClick}
-                          className="flex items-center w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-gray-100"
-                        >
-                          <FiLogOut size={16} className="mr-2" />
-                          Logout
-                        </button>
+                    {item.name}
+                    {item.hasDropdown && <FiChevronDown className="ml-1 transition-transform duration-300 group-hover:rotate-180" size={16} />}
+                  </div>
+                  {item.hasDropdown && activeDropdown === item.id && (
+                    <div className="absolute top-full left-0 mt-1 w-56 bg-white shadow-lg rounded-md overflow-hidden z-20 transition-all duration-300 ease-in-out transform origin-top-left animate-fadeIn">
+                      <div className="py-2">
+                        {item.dropdownItems?.map((dropdownItem) => (
+                          <Link
+                            key={dropdownItem.path}
+                            href={dropdownItem.path}
+                            className="block px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 hover:text-black transition-all duration-200 hover:pl-6 border-l-0 hover:border-l-4 hover:border-black flex items-center"
+                            onClick={() => setActiveDropdown(null)}
+                          >
+                            <span className="w-2 h-2 rounded-full bg-black mr-2 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></span>
+                            {dropdownItem.name}
+                          </Link>
+                        ))}
                       </div>
                     </div>
                   )}
                 </div>
-              ) : (
-                <Link 
-                  href="/login" 
-                  className={`p-2 ${pathname === '/login' ? 'text-black' : 'text-gray-600'}`}
-                  aria-label="Login"
-                >
-                  <FiUser size={20} />
-                </Link>
-              )}
-              
-              {/* Only show wishlist button for logged-in users */}
-              {isAuthenticated && (
-                <Link 
-                  href="/account/wishlist"
-                  className={`p-2 ${pathname === '/account/wishlist' ? 'text-black' : 'text-gray-600'}`}
-                  aria-label="Wishlist"
-                >
-                  <FiHeart size={20} />
-                </Link>
-              )}
-              
-              {/* Cart Button */}
-              <div className="relative">
-                <button
-                  onClick={toggleMiniCart}
-                  className="p-2 text-gray-700 hover:text-black relative"
-                  aria-label="Shopping cart"
-                >
-                  <FiShoppingBag size={24} />
-                  {cartItemsCount > 0 && (
-                    <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs w-5 h-5 flex items-center justify-center rounded-full">
-                      {cartItemsCount > 99 ? '99+' : cartItemsCount}
-                    </span>
-                  )}
-                </button>
-              </div>
-              
-              <button 
-                className="md:hidden p-2 text-black"
-                onClick={toggleMobileMenu}
-                aria-label="Menu"
-              >
-                <FiMenu size={24} />
-              </button>
-            </div>
-          </div>
-          
-          {/* Main Navigation Menu - Only show items enabled in admin settings */}
-          <nav className="hidden md:flex justify-center items-center space-x-8 py-4 border-t border-gray-200">
-            {navItems.home && (
-              <Link 
-                href="/" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/' || pathname === '/store' || pathname === '/store-routes'
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Home Page
-              </Link>
-            )}
-            
-            {navItems.perfumes && (
-              <Link 
-                href="/collection" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/collection' || (pathname && pathname.startsWith('/product')) 
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Perfumes
-              </Link>
-            )}
-            
-            {navItems.discovery && (
-              <Link 
-                href="/discovery-set" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/discovery-set'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Discovery Set
-              </Link>
-            )}
-            
-            {navItems.bundle && (
-              <Link 
-                href="/bundle" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/bundle'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Make My Bundle
-              </Link>
-            )}
-            
-            {navItems.gifting && (
-              <Link 
-                href="/gifting" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/gifting'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Gifting
-              </Link>
-            )}
-            
-            {navItems.combos && (
-              <Link 
-                href="/combos" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/combos'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Combos
-              </Link>
-            )}
-            
-            {navItems["new-arrivals"] && (
-              <Link 
-                href="/new-arrivals" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/new-arrivals'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                New Arrivals
-              </Link>
-            )}
-            
-            {navItems.about && (
-              <Link 
-                href="/about-us" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/about-us'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                About Us
-              </Link>
-            )}
-            
-            {/* Only show Track My Order for logged-in users */}
-            {isAuthenticated && navItems.track && (
-              <Link 
-                href="/track-order" 
-                className={`text-sm font-medium uppercase tracking-wider ${
-                  pathname === '/track-order'  
-                    ? 'text-black' 
-                    : 'text-gray-600 hover:text-black'
-                }`}
-              >
-                Track My Order
-              </Link>
+              ) : null
             )}
           </nav>
         </div>
-        
-        {/* Mobile menu */}
-        {mobileMenuOpen && (
-          <div className="md:hidden bg-white border-t border-gray-200">
-            <div className="container mx-auto px-4 py-4">
-              <nav className="flex flex-col space-y-4">
-                {navItems.home && (
-                  <Link 
-                    href="/" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/' || (pathname && pathname.startsWith('/store-routes')) 
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
+        {/* Search Bar (expanded) */}
+        {searchOpen && (
+          <div className="border-t border-gray-200 py-4 px-4">
+            <div className="container mx-auto">
+              <form onSubmit={handleSearch}>
+                <div className="flex flex-col space-y-4">
+                  <div className="flex items-center">
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      placeholder="Search for products..."
+                      className="flex-1 border-gray-300 border rounded-l-md py-2 px-4 focus:outline-none focus:ring-2 focus:ring-black"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    <button 
+                      type="submit"
+                      className="bg-black text-white py-2 px-6 rounded-r-md hover:bg-gray-800"
+                    >
+                      Search
+                    </button>
+                  </div>
+                  
+                  <div className="flex flex-wrap gap-2">
+                    <span className="text-sm font-medium text-gray-700">Search by category:</span>
+                    {searchCategories.map((category) => (
+                      <button
+                        key={category.id}
+                        type="button"
+                        onClick={() => handleCategorySearch(category.id)}
+                        className="text-sm bg-gray-100 hover:bg-gray-200 text-gray-800 px-3 py-1 rounded-full transition-colors"
+                      >
+                        {category.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+      </header>
+      
+      {/* Mobile Menu */}
+      {mobileMenuOpen && (
+        <div className="md:hidden bg-white border-t border-gray-200 fixed inset-x-0 top-[60px] z-40 overflow-y-auto max-h-[calc(100vh-60px)]">
+          <div className="container mx-auto px-4 py-4">
+            {/* Back button */}
+            <div className="flex items-center justify-between mb-4 pb-4 border-b border-gray-200">
+              <button
+                onClick={toggleMobileMenu}
+                className="flex items-center text-gray-700 hover:text-black"
+              >
+                <FiArrowLeft className="mr-2" size={20} />
+                <span className="font-medium">Back</span>
+              </button>
+            </div>
+            
+            {/* Search in mobile menu */}
+            {componentSettings.search && (
+              <div className="mb-4 pb-4 border-b border-gray-200">
+                <form onSubmit={handleSearch} className="flex">
+                  <input
+                    type="text"
+                    placeholder="Search products..."
+                    className="flex-1 border-gray-300 border rounded-l-md py-2 px-4 focus:outline-none focus:ring-2 focus:ring-black text-sm"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                  />
+                  <button 
+                    type="submit"
+                    className="bg-black text-white py-2 px-4 rounded-r-md hover:bg-gray-800"
                   >
-                    Home Page
-                  </Link>
-                )}
-                {navItems.perfumes && (
-                  <Link 
-                    href="/collection" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/collection' || (pathname && pathname.startsWith('/product')) 
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Perfumes
-                  </Link>
-                )}
-                {navItems.discovery && (
-                  <Link 
-                    href="/discovery-set" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/discovery-set'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Discovery Set
-                  </Link>
-                )}
-                {navItems.bundle && (
-                  <Link 
-                    href="/bundle" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/bundle'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Make My Bundle
-                  </Link>
-                )}
-                {navItems.gifting && (
-                  <Link 
-                    href="/gifting" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/gifting'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Gifting
-                  </Link>
-                )}
-                {navItems.combos && (
-                  <Link 
-                    href="/combos" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/combos'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    Combos
-                  </Link>
-                )}
-                {navItems["new-arrivals"] && (
-                  <Link 
-                    href="/new-arrivals" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/new-arrivals'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    New Arrivals
-                  </Link>
-                )}
+                    <FiSearch size={16} />
+                  </button>
+                </form>
+              </div>
+            )}
+            
+            <nav className="space-y-4">
+              {navigationItems.map((item) => 
+                navItems[item.id] ? (
+                  <div key={item.id} className="border-b border-gray-100 pb-2">
+                    {item.hasDropdown ? (
+                      <>
+                        <div className="flex items-center justify-between w-full py-2 font-medium text-gray-700 hover:text-black transition-colors">
+                          <Link
+                            href={item.path}
+                            className="flex-grow"
+                            onClick={() => setMobileMenuOpen(false)}
+                          >
+                            <span>{item.name}</span>
+                          </Link>
+                          <button 
+                            onClick={() => toggleDropdown(item.id)}
+                            className="p-1 bg-gray-50 rounded-full"
+                          >
+                            <FiChevronDown className={`transition-transform duration-300 ${activeDropdown === item.id ? 'rotate-180' : ''}`} size={16} />
+                          </button>
+                        </div>
+                        
+                        {activeDropdown === item.id && (
+                          <div className="pl-4 mt-2 space-y-2 border-l-2 border-gray-200">
+                            {item.dropdownItems?.map((dropdownItem) => (
+                              <Link
+                                key={dropdownItem.path}
+                                href={dropdownItem.path}
+                                className="block py-2 text-gray-600 hover:text-black transition-colors hover:pl-2"
+                                onClick={() => setMobileMenuOpen(false)}
+                              >
+                                {dropdownItem.name}
+                              </Link>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <Link
+                        href={item.path}
+                        className="block py-2 font-medium text-gray-700 hover:text-black transition-colors duration-200 hover:pl-2 border-l-0 hover:border-l-2 hover:border-black"
+                        onClick={() => setMobileMenuOpen(false)}
+                      >
+                        {item.name}
+                      </Link>
+                    )}
+                  </div>
+                ) : null
+              )}
+              
+              {/* Additional mobile menu items */}
+              <div className="border-t border-gray-200 pt-4 mt-4">
                 {navItems.about && (
-                  <Link 
-                    href="/about-us" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/about-us'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
+                  <Link
+                    href="/about-us"
+                    className="block py-2 text-gray-700 hover:text-black transition-colors duration-200 hover:pl-2 border-l-0 hover:border-l-2 hover:border-black"
                     onClick={() => setMobileMenuOpen(false)}
                   >
                     About Us
                   </Link>
                 )}
                 
-                {/* Only show Track My Order for logged-in users in mobile menu */}
-                {isAuthenticated && navItems.track && (
-                  <Link 
-                    href="/track-order" 
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/track-order'  
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
+                {/* {navItems.track && (
+                  <Link
+                    href="/track-order"
+                    className="block py-2 text-gray-700 hover:text-black transition-colors duration-200 hover:pl-2 border-l-0 hover:border-l-2 hover:border-black"
                     onClick={() => setMobileMenuOpen(false)}
                   >
-                    Track My Order
+                    Track Order
                   </Link>
-                )}
-                
-                <Link 
-                  href={isAuthenticated ? "/account" : "/login"}
-                  className="text-sm font-medium uppercase py-2 text-gray-600"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  My Account
-                </Link>
-                
-                {/* Only show wishlist in mobile menu for logged-in users */}
-                {isAuthenticated && (
-                  <Link 
-                    href="/account/wishlist"
-                    className={`text-sm font-medium uppercase py-2 ${
-                      pathname === '/account/wishlist' 
-                        ? 'text-black' 
-                        : 'text-gray-600'
-                    }`}
-                    onClick={() => setMobileMenuOpen(false)}
-                  >
-                    My Wishlist
-                  </Link>
-                )}
-                
-                <Link
-                  href="/cart"
-                  className="text-sm font-medium uppercase py-2 text-gray-600"
-                  onClick={() => setMobileMenuOpen(false)}
-                >
-                  My Cart
-                </Link>
-                
-                {isAuthenticated && (
-                  <button
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      handleLogoutClick();
-                    }}
-                    className="text-sm font-medium uppercase py-2 text-gray-600 text-left"
-                  >
-                    Logout
-                  </button>
-                )}
-              </nav>
-            </div>
+                )} */}
+              </div>
+            </nav>
           </div>
-        )}
-        
-        {/* Search overlay */}
-        {searchOpen && (
-          <div className="absolute inset-x-0 top-[100px] bg-white border-t border-gray-200 p-4 shadow-md z-10">
-            <div className="container mx-auto relative">
-              <form className="flex items-center">
-                <input 
-                  type="text" 
-                  placeholder="Search our store" 
-                  className="w-full p-2 border border-gray-300 focus:outline-none focus:border-black"
-                />
-                <button type="submit" className="ml-2 p-2 bg-black text-white">
-                  <FiSearch size={20} />
-                </button>
-              </form>
-              <button 
-                onClick={() => setSearchOpen(false)}
-                className="absolute right-2 top-2 text-gray-500 hover:text-black"
-              >
-                <FiX size={20} />
-              </button>
-            </div>
-          </div>
-        )}
-      </header>
+        </div>
+      )}
+      
+      {/* Mini Cart */}
+      <MiniCartWithModal isOpen={miniCartOpen} onClose={() => setMiniCartOpen(false)} />
     </>
   );
 } 

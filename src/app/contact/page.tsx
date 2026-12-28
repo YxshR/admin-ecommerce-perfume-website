@@ -2,6 +2,9 @@
 
 import { useState, FormEvent } from 'react';
 import { FiSend, FiPhone, FiMail, FiMapPin } from 'react-icons/fi';
+import { FaWhatsapp } from 'react-icons/fa';
+import Footer from '../components/Footer';
+import Nav from '../components/Nav';
 
 export default function ContactPage() {
   // Form state
@@ -32,7 +35,7 @@ export default function ContactPage() {
     e.preventDefault();
     
     // Validate form
-    if (!formData.name || !formData.email || !formData.subject || !formData.message) {
+    if (!formData.name || !formData.email || !formData.phone || !formData.subject || !formData.message) {
       setSubmitError('Please fill in all required fields');
       return;
     }
@@ -82,9 +85,13 @@ export default function ContactPage() {
   
   return (
     <div className="bg-white">
+      <Nav />
       {/* Hero Section */}
-      <div className="relative h-[300px] bg-gray-900">
-        <div className="absolute inset-0 bg-black opacity-50"></div>
+      <div
+        className="relative h-[400px] bg-gray-900 bg-center bg-cover"
+        style={{ backgroundImage: "url('/1.svg')" }}
+      >
+        <div className="absolute inset-0 bg-black opacity-75"></div>
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="text-center">
             <h1 className="text-4xl font-bold text-white mb-4">Contact Us</h1>
@@ -151,7 +158,7 @@ export default function ContactPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
                 <div>
                   <label htmlFor="phone" className="block text-sm font-medium text-gray-700 mb-1">
-                    Phone Number
+                    Phone Number *
                   </label>
                   <input
                     type="tel"
@@ -160,6 +167,7 @@ export default function ContactPage() {
                     value={formData.phone}
                     onChange={handleChange}
                     className="w-full p-3 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-black"
+                    required
                   />
                 </div>
                 
@@ -226,8 +234,8 @@ export default function ContactPage() {
                 <div>
                   <h3 className="text-lg font-medium mb-1">Our Location</h3>
                   <p className="text-gray-600">
-                    Pipli Chowk Maderna Colony behind Mandore, <br />
-                    Krishi Mandi, Jodhpur, Rajsthan - 342007
+                    Mandore Road, Jodhpur, <br />
+                    India - 342007
                   </p>
                 </div>
               </div>
@@ -247,12 +255,26 @@ export default function ContactPage() {
               
               <div className="flex items-start">
                 <div className="flex-shrink-0 p-3 bg-gray-100 rounded-full mr-4">
+                  <FaWhatsapp size={24} className="text-black" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-medium mb-1">WhatsApp</h3>
+                  <p className="text-gray-600">
+                    <a href="https://wa.me/919928200900" target="_blank" rel="noopener noreferrer" className="hover:text-black">
+                      +91 9928200900
+                    </a>
+                  </p>
+                </div>
+              </div>
+              
+              <div className="flex items-start">
+                <div className="flex-shrink-0 p-3 bg-gray-100 rounded-full mr-4">
                   <FiMail size={24} className="text-black" />
                 </div>
                 <div>
                   <h3 className="text-lg font-medium mb-1">Email Address</h3>
                   <p className="text-gray-600">
-                    <a href="mailto:support@avitoluxury.in" className="hover:text-black">support@avitoluxury.in</a>
+                    <a href="mailto:avitoscents@gmail.com" className="hover:text-black">avitoscents@gmail.com</a>
                   </p>
                 </div>
               </div>
@@ -263,7 +285,7 @@ export default function ContactPage() {
               <h3 className="text-lg font-medium mb-4">Find Us on Map</h3>
               <div className="h-[300px] bg-gray-200 rounded-lg overflow-hidden">
                 <iframe 
-                  src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d14315.106662850472!2d72.98969716977538!3d26.31788999999999!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x39418c3910b0c801%3A0x450fe6c89bec5d06!2sKrishi%20Upaj%20Mandi%20Samiti!5e0!3m2!1sen!2sin!4v1685063289161!5m2!1sen!2sin" 
+                  src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3577.8968991961706!2d73.0290483!3d26.2741628!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x39418cf0c2addccd%3A0x992c6825a927a2bd!2sMandore%20Rd%2C%20Jodhpur%2C%20Rajasthan%20342007!5e0!3m2!1sen!2sin!4v1685063289161!5m2!1sen!2sin" 
                   width="100%" 
                   height="100%" 
                   style={{ border: 0 }} 
@@ -294,6 +316,7 @@ export default function ContactPage() {
           </div>
         </div>
       </div>
+      <Footer />
     </div>
   );
 } 

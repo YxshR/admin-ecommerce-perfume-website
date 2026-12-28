@@ -9,15 +9,16 @@ const protectedPaths = [
 ];
 
 // Admin-only paths
-const adminPaths = [
-  '/admin/dashboard',
-  '/admin/products',
-  '/admin/orders',
-  '/admin/users',
-  '/admin/contacts',
-  '/admin/settings',
-  '/admin/system'
-];
+// const adminPaths = [
+//   '/admin/dashboard',
+//   '/admin/products',
+//   '/admin/orders',
+//   '/admin/users',
+//   '/admin/contacts',
+// ];
+
+// Protect all /admin pages and subpages
+const adminBasePath = '/admin';
 
 // Paths that should always be accessible
 const publicPaths = [
@@ -26,8 +27,44 @@ const publicPaths = [
   '/register'
 ];
 
+// Helper function to check if we're in development mode or on localhost
+function isDevelopmentOrLocalhost(hostname: string): boolean {
+  return process.env.NODE_ENV !== 'production' || 
+         hostname.includes('localhost') || 
+         hostname.includes('127.0.0.1');
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  const hostname = request.headers.get('host') || '';
+  
+  // Skip domain-based routing for development or localhost
+  const isDevOrLocal = isDevelopmentOrLocalhost(hostname);
+  
+  // Remove domain-based routing logic for admin.avitoluxury.in
+  // if (!isDevOrLocal) {
+  //   if (hostname === 'admin.avitoluxury.in') {
+  //     if (pathname === '/') {
+  //       const session = await getSessionFromRequest(request);
+  //       if (session && session.role === 'admin') {
+  //         return applySecurityHeaders(NextResponse.redirect(new URL('/admin/dashboard', request.url)));
+  //       } else {
+  //         return applySecurityHeaders(NextResponse.redirect(new URL('/admin/login', request.url)));
+  //       }
+  //     }
+  //     if (!pathname.startsWith('/admin') && !pathname.startsWith('/_next')) {
+  //       return applySecurityHeaders(
+  //         NextResponse.redirect(new URL(`https://avitoluxury.in${pathname}`, request.url))
+  //       );
+  //     }
+  //   } else if (hostname === 'avitoluxury.in' || hostname === 'www.avitoluxury.in') {
+  //     if (pathname.startsWith('/admin')) {
+  //       return applySecurityHeaders(
+  //         NextResponse.redirect(new URL(`https://admin.avitoluxury.in${pathname}`, request.url))
+  //       );
+  //     }
+  //   }
+  // }
 
   // Skip middleware for static files and certain API routes
   if (
@@ -41,13 +78,13 @@ export async function middleware(request: NextRequest) {
 
   // Get session from cookies for protected routes
   if (
-    adminPaths.some(path => pathname.startsWith(path)) || 
+    pathname.startsWith(adminBasePath) || 
     protectedPaths.some(path => pathname.startsWith(path))
   ) {
     const session = await getSessionFromRequest(request);
 
     // Check if the path is admin-only
-    const isAdminPath = adminPaths.some(path => pathname.startsWith(path));
+    const isAdminPath = pathname.startsWith(adminBasePath);
 
     // Check if the path is protected
     const isProtectedPath = protectedPaths.some(path => pathname.startsWith(path));
@@ -65,8 +102,41 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // For all other routes, just apply security headers
-  return applySecurityHeaders(NextResponse.next());
+  // Clone the request headers
+  const requestHeaders = new Headers(request.headers);
+  
+  // Get response for the request
+  const response = NextResponse.next({
+    request: {
+      // Apply new request headers
+      headers: requestHeaders,
+    }
+  });
+  
+  // Add security headers to prevent data leakage
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('X-XSS-Protection', '1; mode=block');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Permissions-Policy', 'geolocation=(), camera=()');
+  
+  // Add Content-Security-Policy to prevent console logging exploits
+  response.headers.set(
+    'Content-Security-Policy',
+    "default-src 'self'; " +
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://checkout.razorpay.com; " +
+    "connect-src 'self' https://*.cloudinary.com https://*.razorpay.com; " +
+    "img-src 'self' data: blob: https://*.cloudinary.com https://placehold.co https://storage.googleapis.com; " +
+    "style-src 'self' 'unsafe-inline'; " +
+    "font-src 'self' data:; " +
+    "frame-src 'self' https://checkout.razorpay.com; " +
+    "object-src 'none'; " +
+    "base-uri 'self'; " +
+    "report-uri /api/csp-report;"
+  );
+  
+  // Return response
+  return response;
 }
 
 // Helper function to get session from request
@@ -99,7 +169,7 @@ async function getSessionFromRequest(request: NextRequest) {
       role: payload.role
     };
   } catch (error) {
-    console.error('Error in getSessionFromRequest:', error);
+    // Silent error handling for security
     return null;
   }
 }
@@ -108,35 +178,9 @@ async function getSessionFromRequest(request: NextRequest) {
 function applySecurityHeaders(response: NextResponse) {
   // Add security headers
   const securityHeaders = {
-    // Content Security Policy to prevent XSS attacks
+    // Content Security Policy to prevent XSS attacks and console exploits
     'Content-Security-Policy':
-      "default-src 'self'; " +
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://placehold.co https://storage.googleapis.com https://*.google-analytics.com; " +
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-      "img-src 'self' data: https: blob:; " +
-      "font-src 'self' https://fonts.gstatic.com; " +
-      "connect-src 'self' https://storage.googleapis.com https://*.google-analytics.com http://localhost:* https://localhost:* https://*.mongodb.net; " +
-      "frame-src 'self'; " +
-      "object-src 'none'; " +
-      "base-uri 'self';",
-    
-    // Prevent clickjacking attacks
-    'X-Frame-Options': 'DENY',
-    
-    // Prevent MIME type sniffing
-    'X-Content-Type-Options': 'nosniff',
-    
-    // Enable XSS protection in older browsers
-    'X-XSS-Protection': '1; mode=block',
-    
-    // Control referrer information
-    'Referrer-Policy': 'strict-origin-when-cross-origin',
-    
-    // Enforce HTTPS
-    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
-    
-    // Permissions policy to limit features
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()'
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; img-src 'self' data: blob: https://*.cloudinary.com; style-src 'self' 'unsafe-inline'; font-src 'self';"
   };
 
   // Apply all security headers

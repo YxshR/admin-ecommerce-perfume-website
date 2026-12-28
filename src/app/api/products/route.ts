@@ -1,25 +1,80 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import Product from '../../models/Product';
+import Subscriber from '../../models/Subscriber';
 import connectMongoDB from '@/app/lib/mongodb';
+import { sendProductNotificationEmail } from '@/app/lib/email-utils';
 
-// GET all products
-export async function GET() {
+// GET all products with optional filtering
+export async function GET(request: NextRequest) {
   try {
-    console.log('GET /api/products - Starting connection to MongoDB');
     await connectMongoDB();
-    console.log('MongoDB connected successfully, fetching products');
     
-    const products = await Product.find({}).sort({ createdAt: -1 });
-    console.log(`Found ${products.length} products`);
+    // Parse query parameters
+    const url = new URL(request.url);
+    const category = url.searchParams.get('category');
+    const productType = url.searchParams.get('productType');
+    const tag = url.searchParams.get('tag');
+    const gender = url.searchParams.get('gender');
+    
+    // Build filter object
+    const filter: any = {};
+    
+    if (category) {
+      // Handle category mapping
+      if (category === 'aesthetic-attars') {
+        filter.productType = 'Aesthetic Attars';
+      } else if (category === 'perfumes') {
+        filter.productType = 'Perfumes';
+      } else if (category === 'air-fresheners') {
+        filter.productType = 'Air Fresheners';
+      } else if (category === 'waxfume') {
+        filter.productType = 'Waxfume (Solid)';
+      } else {
+        filter.category = category;
+      }
+    }
+    
+    if (productType) {
+      filter.productType = productType;
+    }
+    
+    if (gender) {
+      filter.gender = gender;
+    }
+    
+    // Handle special tag filters
+    if (tag) {
+      switch (tag) {
+        case 'best-seller':
+          filter.isBestSelling = true;
+          break;
+        case 'new-arrival':
+          filter.isNewArrival = true;
+          break;
+        case 'best-buy':
+          filter.isBestBuy = true;
+          break;
+        default:
+          // For other tags, you might have a tags array field
+          filter.subCategories = tag;
+          break;
+      }
+    }
+    
+    console.log('Product filter:', filter);
+    
+    // Execute query with filters
+    const products = await Product.find(filter).sort({ createdAt: -1 });
+    
+    console.log(`Found ${products.length} products matching filter`);
     
     return NextResponse.json({ success: true, products }, { status: 200 });
   } catch (err) {
-    console.error('Error in GET /api/products:', err);
+    console.error('Error fetching products:', err);
     return NextResponse.json({ 
       success: false, 
-      error: err instanceof Error ? err.message : 'Server error',
-      details: err instanceof Error ? err.stack : 'No stack trace available'
+      error: err instanceof Error ? err.message : 'Server error'
     }, { status: 500 });
   }
 }
@@ -48,17 +103,12 @@ export async function POST(request: Request) {
     }
     
     const productInfo = JSON.parse(productInfoJson);
+    console.log('Received product info:', productInfo);
     
     // Extract media URLs from the product info
     // The media URLs should already be uploaded to Cloudinary at this point
-    const mediaItems = productInfo.media || [];
-    const images = mediaItems
-      .filter((media: any) => media.type === 'image')
-      .map((media: any) => media.url);
-    
-    const videos = mediaItems
-      .filter((media: any) => media.type === 'video')
-      .map((media: any) => media.url);
+    const images = productInfo.images || [];
+    const videos = productInfo.videos || [];
     
     // Set main image or default if none provided
     const mainImage = productInfo.mainImage || (images.length > 0 ? images[0] : '/placeholder.jpg');
@@ -66,30 +116,83 @@ export async function POST(request: Request) {
     // Create product with all fields
     const productData = {
       name: productInfo.name,
-      slug: productInfo.slug || productInfo.name.toLowerCase().replace(/\s+/g, '-'),
+      slug: (productInfo.slug || productInfo.name.toLowerCase().replace(/\s+/g, '-')) + '-' + Date.now().toString().slice(-6),
       description: productInfo.description,
       price: parseFloat(productInfo.price.toString()),
       comparePrice: productInfo.comparePrice ? parseFloat(productInfo.comparePrice.toString()) : undefined,
       images: images,
-      videos: videos, // Store videos separately
+      videos: videos,
       mainImage: mainImage,
-      category: productInfo.category.join(', '), // Convert array to string with commas
-      brand: productInfo.brand || 'AVIOTOLUXURY',
+      
+      // New categorization fields
+      productType: productInfo.productType,
+      category: productInfo.category,
+      subCategories: productInfo.subCategories || [],
+      volume: productInfo.volume,
+      gender: productInfo.gender || 'Unisex', // Default to Unisex if not provided
+      
+      // Marketing flags
+      isBestSelling: productInfo.isBestSelling || false,
+      isNewArrival: productInfo.isNewArrival || false,
+      isBestBuy: productInfo.isBestBuy || false,
+      
+      // Keep existing fields
+      brand: productInfo.brand || 'A V I T O   S C E N T S',
       sku: productInfo.sku,
       quantity: parseInt(productInfo.quantity.toString() || '0'),
       featured: productInfo.featured || false,
-      isNewProduct: productInfo.new_arrival || false,
+      isNewProduct: productInfo.isNewArrival || false, // For backward compatibility
       onSale: productInfo.comparePrice && productInfo.comparePrice > productInfo.price,
-      attributes: {
-        gender: productInfo.gender,
-        volume: productInfo.volume,
-        about: productInfo.about,
-        disclaimer: productInfo.disclaimer || ''
-      }
     };
+    
+    console.log('Creating new product:', productData);
     
     // Save to database
     const product = await Product.create(productData);
+
+    // Send notification to subscribers
+    try {
+      // Get all active subscribers
+      const activeSubscribers = await Subscriber.find({ isActive: true });
+      
+      if (activeSubscribers.length > 0) {
+        console.log(`Sending notifications to ${activeSubscribers.length} subscribers`);
+        
+        // Prepare product data for notification
+        const notificationData = {
+          name: product.name,
+          type: product.productType,
+          subCategory: product.subCategories.length > 0 ? product.subCategories[0] : product.category,
+          volume: product.volume,
+          image: product.mainImage,
+          slug: product.slug
+        };
+        
+        // Send emails in the background without waiting for completion
+        setTimeout(async () => {
+          try {
+            // Send emails to all active subscribers
+            const emailPromises = activeSubscribers.map(subscriber => 
+              sendProductNotificationEmail(subscriber.email, notificationData)
+            );
+            
+            // Wait for all emails to be sent
+            const results = await Promise.allSettled(emailPromises);
+            
+            // Count successful and failed emails
+            const successful = results.filter(r => r.status === 'fulfilled' && (r as PromiseFulfilledResult<boolean>).value === true).length;
+            const failed = activeSubscribers.length - successful;
+            
+            console.log(`Notifications sent to ${successful} subscribers${failed > 0 ? `, ${failed} failed` : ''}`);
+          } catch (error) {
+            console.error('Error sending product notifications:', error);
+          }
+        }, 0);
+      }
+    } catch (notifyError) {
+      // Log error but don't fail the product creation
+      console.error('Error notifying subscribers:', notifyError);
+    }
     
     return NextResponse.json({ 
       success: true, 
@@ -105,4 +208,4 @@ export async function POST(request: Request) {
   }
 }
 
-export const dynamic = 'force-dynamic'; 
+export const dynamic = 'force-dynamic';

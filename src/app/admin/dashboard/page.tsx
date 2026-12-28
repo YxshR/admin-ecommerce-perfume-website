@@ -61,7 +61,8 @@ export default function AdminDashboard() {
       
       if (!token) {
         console.error('No admin token available');
-        useMockDashboardData();
+        setDataError('Authentication error. Please log in again.');
+        setLoading(false);
         return;
       }
       
@@ -73,10 +74,8 @@ export default function AdminDashboard() {
       });
       
       if (!response.ok) {
-        // For development purposes, use mock data if API is not available
-        console.warn('Using mock data for development');
-        useMockDashboardData();
-        return;
+        const errorData = await response.json();
+        throw new Error(errorData.message || 'Failed to fetch dashboard data');
       }
       
       const data = await response.json();
@@ -84,88 +83,11 @@ export default function AdminDashboard() {
       setDataError('');
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
-      // Use mock data for development
-      useMockDashboardData();
+      setDataError('Failed to load dashboard data. Please try again later.');
     } finally {
       setRefreshing(false);
       setLoading(false);
     }
-  };
-  
-  // Mock data for development when DB connection fails
-  const useMockDashboardData = () => {
-    const mockData: DashboardData = {
-      totalOrders: 156,
-      totalUsers: 982,
-      totalProducts: 45,
-      totalContacts: 24,
-      pendingContacts: 8,
-      recentOrders: [
-        {
-          _id: '1',
-          orderNumber: 'ORD-001',
-          customer: {
-            name: 'John Smith',
-            email: 'john@example.com'
-          },
-          createdAt: new Date().toISOString(),
-          status: 'Pending',
-          totalAmount: 1299.00,
-          total: 1299.00
-        },
-        {
-          _id: '2',
-          orderNumber: 'ORD-002',
-          customer: {
-            name: 'Priya Sharma',
-            email: 'priya@example.com'
-          },
-          createdAt: new Date(Date.now() - 86400000).toISOString(),
-          status: 'Processing',
-          totalAmount: 2598.00,
-          total: 2598.00
-        },
-        {
-          _id: '3',
-          orderNumber: 'ORD-003',
-          customer: {
-            name: 'Alex Johnson',
-            email: 'alex@example.com'
-          },
-          createdAt: new Date(Date.now() - 172800000).toISOString(),
-          status: 'Shipped',
-          totalAmount: 3897.00,
-          total: 3897.00
-        },
-        {
-          _id: '4',
-          orderNumber: 'ORD-004',
-          customer: {
-            name: 'Rahul Verma',
-            email: 'rahul@example.com'
-          },
-          createdAt: new Date(Date.now() - 259200000).toISOString(),
-          status: 'Delivered',
-          totalAmount: 2598.00,
-          total: 2598.00
-        },
-        {
-          _id: '5',
-          orderNumber: 'ORD-005',
-          customer: {
-            name: 'Anjali Patel',
-            email: 'anjali@example.com'
-          },
-          createdAt: new Date(Date.now() - 345600000).toISOString(),
-          status: 'Cancelled',
-          totalAmount: 1299.00,
-          total: 1299.00
-        }
-      ]
-    };
-    
-    setDashboardData(mockData);
-    setDataError('');
   };
   
   const handleLogout = () => {
@@ -190,8 +112,8 @@ export default function AdminDashboard() {
     <div className="min-h-screen bg-gray-100 flex">
       {/* Sidebar */}
       <div className="w-64 bg-white shadow-lg">
-        <div className="p-6 bg-gradient-to-r from-blue-700 to-indigo-800">
-          <h2 className="text-xl font-bold text-white">AVIOTOLUXURY Admin</h2>
+        <div className="p-6 bg-gradient-to-r from-blue-900 to-indigo-800">
+          <img src="/logoo1.png" alt="Logo" className="h-20 mx-auto" />
         </div>
         <nav className="mt-6">
           <Link href="/admin/dashboard" className="block py-3 px-4 text-gray-900 font-medium bg-gray-100 hover:bg-gray-200 border-l-4 border-blue-600">
@@ -219,7 +141,7 @@ export default function AdminDashboard() {
               <FiMail className="mr-3" /> Contacts
             </div>
           </Link>
-          <Link href="/admin/settings" className="block py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900">
+          {/* <Link href="/admin/settings" className="block py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900">
             <div className="flex items-center">
               <FiSettings className="mr-3" /> Settings
             </div>
@@ -228,7 +150,7 @@ export default function AdminDashboard() {
             <div className="flex items-center">
               <FiSettings className="mr-3" /> System
             </div>
-          </Link>
+          </Link> */}
           <button 
             onClick={handleLogout}
             className="w-full text-left py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900"

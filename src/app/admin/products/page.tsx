@@ -33,9 +33,11 @@ interface Product {
   stock?: number;
   sold?: number;
   featured?: boolean;
-  new_arrival?: boolean;
-  best_seller?: boolean;
-  images: { url: string }[];
+  isNewProduct?: boolean;
+  new_arrival?: boolean; // Map from isNewProduct
+  best_seller?: boolean; // For backward compatibility
+  mainImage?: string;
+  images?: Array<{ url: string }> | string[];
   createdAt: string;
 }
 
@@ -69,7 +71,8 @@ export default function AdminProducts() {
       const token = getAdminToken();
       if (!token) {
         console.error('No admin token available');
-        useMockProductsData();
+        setError('Authentication error. Please login again.');
+        setLoading(false);
         return;
       }
 
@@ -86,102 +89,38 @@ export default function AdminProducts() {
       if (!response.ok) {
         const errorText = await response.text();
         console.error('API Error Response:', response.status, errorText);
-        
-        // For development purposes, use mock data if API is not available
-        console.warn('Using mock data for development');
-        useMockProductsData();
-        return;
+        throw new Error(`Failed to fetch products: ${errorText}`);
       }
 
       const data = await response.json();
       console.log('Products data received:', data ? 'Data exists' : 'No data', 
                  'Products count:', data.products ? data.products.length : 0);
       
-      setProducts(data.products || []);
-      setFilteredProducts(data.products || []);
+      // Transform the data to match the expected format if needed
+      const formattedProducts = (data.products || []).map((product: any) => ({
+        ...product,
+        new_arrival: product.isNewProduct, // Map MongoDB field to component expected field
+        images: Array.isArray(product.images) ? 
+          product.images.map((img: string) => ({ url: img })) : 
+          [{ url: product.mainImage || 'https://placehold.co/80x80/eee/000?text=No+Image' }]
+      }));
+      
+      setProducts(formattedProducts);
+      setFilteredProducts(formattedProducts);
       
       // Extract unique categories
-      const uniqueCategories = [...new Set((data.products || []).map((product: Product) => product.category))].filter(Boolean) as string[];
+      const uniqueCategories = [...new Set(formattedProducts.map((product: Product) => product.category))].filter(Boolean) as string[];
       setCategories(uniqueCategories);
       
       setError('');
     } catch (err) {
       console.error('Error fetching products:', err);
-      // Use mock data for development
-      useMockProductsData();
+      setError('Failed to load products. Please try again later.');
+      setProducts([]);
+      setFilteredProducts([]);
     } finally {
       setLoading(false);
     }
-  };
-  
-  // Mock data for development when DB connection fails
-  const useMockProductsData = () => {
-    const mockProducts: Product[] = [
-      {
-        _id: '1',
-        name: 'Wild Escape 50ML',
-        description: 'A refreshing and invigorating scent with citrus and woody notes.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 45,
-        quantity: 45,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Wild+Escape' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '2',
-        name: 'Baked Vanilla 50ML',
-        description: 'A warm and comforting vanilla scent with hints of caramel and amber.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 32,
-        quantity: 32,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Baked+Vanilla' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '3',
-        name: 'Apple Lily 50ML',
-        description: 'A fresh and floral scent with apple blossom and lily of the valley.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 18,
-        quantity: 18,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Apple+Lily' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '4',
-        name: 'Lavender Dreams 100ML',
-        description: 'A calming and soothing lavender scent with hints of chamomile and sandalwood.',
-        price: 1899.00,
-        category: 'Perfume',
-        stock: 27,
-        quantity: 27,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Lavender+Dreams' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '5',
-        name: 'Midnight Noir 50ML',
-        description: 'A deep and mysterious scent with black currant, patchouli, and musk.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 15,
-        quantity: 15,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Midnight+Noir' }],
-        createdAt: new Date().toISOString()
-      }
-    ];
-    
-    setProducts(mockProducts);
-    setFilteredProducts(mockProducts);
-    
-    // Extract unique categories
-    const uniqueCategories = [...new Set(mockProducts.map(product => product.category))];
-    setCategories(uniqueCategories);
-    
-    setError('');
   };
   
   // Function to handle search and filtering
@@ -245,15 +184,13 @@ export default function AdminProducts() {
         // Remove product from state
         setProducts(prevProducts => prevProducts.filter(p => p._id !== deleteProductId));
         setFilteredProducts(prevFiltered => prevFiltered.filter(p => p._id !== deleteProductId));
+        setShowDeleteModal(false);
       } else {
         setError('Failed to delete product');
       }
-    } catch (err) {
-      console.error('Error deleting product:', err);
-      setError('An error occurred while deleting the product');
-    } finally {
-      setShowDeleteModal(false);
-      setDeleteProductId(null);
+    } catch (error) {
+      console.error('Error deleting product:', error);
+      setError('Failed to delete product');
     }
   };
   
@@ -319,9 +256,25 @@ export default function AdminProducts() {
   const currentProducts = filteredProducts.slice(indexOfFirstProduct, indexOfLastProduct);
   const totalPages = Math.ceil(filteredProducts.length / productsPerPage);
   
+  // Helper function to get image URL safely
+  const getImageUrl = (product: Product): string => {
+    if (!product.images || product.images.length === 0) {
+      return product.mainImage || 'https://i.pinimg.com/564x/5f/74/9f/5f749f794a61f04c579e225e48e46b80.jpg';
+    }
+    
+    const firstImage = product.images[0];
+    if (typeof firstImage === 'string') {
+      return firstImage;
+    } else if (firstImage && typeof firstImage === 'object' && 'url' in firstImage) {
+      return firstImage.url;
+    }
+    
+    return product.mainImage || 'https://i.pinimg.com/564x/5f/74/9f/5f749f794a61f04c579e225e48e46b80.jpg';
+  };
+  
   return (
     <AdminLayout activeRoute="/admin/products">
-      <div className="mb-8 flex justify-between items-center">
+      <div className="mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Product Management</h1>
           <p className="text-gray-600">Manage your product inventory</p>
@@ -338,7 +291,7 @@ export default function AdminProducts() {
       
       {/* Filters */}
       <div className="bg-white p-4 rounded-lg shadow mb-6">
-        <div className="flex flex-wrap gap-4">
+        <div className="flex flex-col md:flex-row flex-wrap gap-4">
           {/* Search */}
           <div className="flex-1 min-w-[200px]">
             <div className="relative">
@@ -400,25 +353,25 @@ export default function AdminProducts() {
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
                 <tr>
-                  <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="px-4 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Product
                   </th>
-                  <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="hidden sm:table-cell px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Category
                   </th>
-                  <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="px-4 sm:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Price
                   </th>
-                  <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="hidden md:table-cell px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Status
                   </th>
-                  <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="hidden lg:table-cell px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Inventory
                   </th>
-                  <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="hidden xl:table-cell px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Added On
                   </th>
-                  <th scope="col" className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  <th scope="col" className="px-4 sm:px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
                     Actions
                   </th>
                 </tr>
@@ -426,42 +379,50 @@ export default function AdminProducts() {
               <tbody className="bg-white divide-y divide-gray-200">
                 {currentProducts.map((product) => (
                   <tr key={product._id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
                       <div className="flex items-center">
                         <div className="flex-shrink-0 h-10 w-10">
                           <img 
                             className="h-10 w-10 object-cover rounded-md" 
-                            src={product.images[0]?.url || 'https://i.pinimg.com/564x/5f/74/9f/5f749f794a61f04c579e225e48e46b80.jpg'} 
+                            src={getImageUrl(product)} 
                             alt={product.name} 
                           />
                         </div>
                         <div className="ml-4">
-                          <div className="text-sm font-medium text-gray-900">{product.name}</div>
-                          <div className="text-sm text-gray-500 truncate max-w-xs">{product.description.substring(0, 50)}...</div>
+                          <div className="text-sm font-medium text-gray-900 font-lastica">{product.name}</div>
+                          <div className="text-sm text-gray-500 truncate max-w-[150px] sm:max-w-xs">{product.description.substring(0, 50)}...</div>
+                          <div className="sm:hidden text-xs text-gray-500 mt-1">{product.category || 'Uncategorized'}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="hidden sm:table-cell px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">{product.category || 'Uncategorized'}</div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="px-4 sm:px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">{formatCurrency(product.price)}</div>
+                      <div className="md:hidden mt-1">
+                        <Badge 
+                          featured={product.featured} 
+                          new_arrival={product.new_arrival} 
+                          best_seller={product.best_seller} 
+                        />
+                      </div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="hidden md:table-cell px-6 py-4 whitespace-nowrap">
                       <Badge 
                         featured={product.featured} 
                         new_arrival={product.new_arrival} 
                         best_seller={product.best_seller} 
                       />
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="hidden lg:table-cell px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">{product.quantity} in stock</div>
                       <div className="text-xs text-gray-500">{product.sold || 0} sold</div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
+                    <td className="hidden xl:table-cell px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">{formatDate(product.createdAt)}</div>
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
+                    <td className="px-4 sm:px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                       <div className="flex justify-end space-x-2">
                         <Link href={`/product/${product._id}`}>
                           <button className="text-indigo-600 hover:text-indigo-900">
@@ -490,9 +451,9 @@ export default function AdminProducts() {
         
         {/* Pagination */}
         {filteredProducts.length > productsPerPage && (
-          <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6">
-            <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
-              <div>
+          <div className="bg-white px-4 py-3 flex flex-col sm:flex-row items-center justify-between border-t border-gray-200 sm:px-6">
+            <div className="flex-1 flex flex-col sm:flex-row sm:items-center sm:justify-between w-full">
+              <div className="mb-4 sm:mb-0">
                 <p className="text-sm text-gray-700">
                   Showing <span className="font-medium">{indexOfFirstProduct + 1}</span> to{' '}
                   <span className="font-medium">
@@ -516,35 +477,42 @@ export default function AdminProducts() {
                     <FiChevronLeft className="h-5 w-5" />
                   </button>
                   
-                  {/* Page Numbers */}
-                  {Array.from({ length: Math.min(5, totalPages) }).map((_, index) => {
-                    let pageNum;
-                    
-                    // Logic to display page numbers centered around current page
-                    if (totalPages <= 5) {
-                      pageNum = index + 1;
-                    } else if (currentPage <= 3) {
-                      pageNum = index + 1;
-                    } else if (currentPage >= totalPages - 2) {
-                      pageNum = totalPages - 4 + index;
-                    } else {
-                      pageNum = currentPage - 2 + index;
-                    }
-                    
-                    return (
-                      <button
-                        key={index}
-                        onClick={() => paginate(pageNum)}
-                        className={`relative inline-flex items-center px-4 py-2 border border-gray-300 bg-white text-sm font-medium ${
-                          currentPage === pageNum
-                            ? 'z-10 bg-blue-50 border-blue-500 text-blue-600'
-                            : 'text-gray-500 hover:bg-gray-50'
-                        }`}
-                      >
-                        {pageNum}
-                      </button>
-                    );
-                  })}
+                  {/* Page Numbers - Only show on larger screens */}
+                  <div className="hidden sm:flex">
+                    {Array.from({ length: Math.min(5, totalPages) }).map((_, index) => {
+                      let pageNum;
+                      
+                      // Logic to display page numbers centered around current page
+                      if (totalPages <= 5) {
+                        pageNum = index + 1;
+                      } else if (currentPage <= 3) {
+                        pageNum = index + 1;
+                      } else if (currentPage >= totalPages - 2) {
+                        pageNum = totalPages - 4 + index;
+                      } else {
+                        pageNum = currentPage - 2 + index;
+                      }
+                      
+                      return (
+                        <button
+                          key={index}
+                          onClick={() => paginate(pageNum)}
+                          className={`relative inline-flex items-center px-4 py-2 border border-gray-300 bg-white text-sm font-medium ${
+                            currentPage === pageNum
+                              ? 'z-10 bg-blue-50 border-blue-500 text-blue-600'
+                              : 'text-gray-500 hover:bg-gray-50'
+                          }`}
+                        >
+                          {pageNum}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  
+                  {/* Current page indicator for small screens */}
+                  <div className="sm:hidden flex items-center px-4 py-2 border border-gray-300 bg-white text-sm font-medium">
+                    Page {currentPage} of {totalPages}
+                  </div>
                   
                   <button
                     onClick={() => paginate(currentPage + 1)}

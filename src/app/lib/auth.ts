@@ -1,73 +1,10 @@
 'use client';
 
 import { NextResponse } from 'next/server';
-import { TOKEN_EXPIRY } from './auth-utils';
-// Import from auth-exports instead of directly re-exporting
-import { encrypt, decrypt } from './auth-exports';
+import { TOKEN_EXPIRY, isAuthenticated, getUser, logout } from './client-auth';
 
-// Re-export for compatibility
-export { encrypt, decrypt };
-
-// Client-side auth helpers
-export const isAuthenticated = () => {
-  if (typeof window === 'undefined') return false;
-  
-  try {
-    // Check for client-side cookie indicator
-    // We'll use a regular cookie (not HTTP-only) just to indicate login status
-    // The actual token is stored in an HTTP-only cookie for security
-    const loginStatus = document.cookie
-      .split('; ')
-      .find(row => row.startsWith('isLoggedIn='))
-      ?.split('=')[1];
-      
-    return loginStatus === 'true';
-  } catch (error) {
-    console.error('Error checking authentication status:', error);
-    return false;
-  }
-};
-
-export const getUser = () => {
-  if (typeof window === 'undefined') return null;
-  
-  // First check if the login status indicates we're logged in
-  if (!isAuthenticated()) return null;
-  
-  try {
-    // User data is stored in a regular cookie (not sensitive data)
-    const userDataCookie = document.cookie
-      .split('; ')
-      .find(row => row.startsWith('userData='))
-      ?.split('=')[1];
-      
-    return userDataCookie ? JSON.parse(decodeURIComponent(userDataCookie)) : null;
-  } catch (error) {
-    console.error('Error parsing user data:', error);
-    return null;
-  }
-};
-
-export const logout = async () => {
-  if (typeof window === 'undefined') return;
-  
-  try {
-    // Remove client-side cookies
-    document.cookie = 'isLoggedIn=; Path=/; Max-Age=0; SameSite=Lax';
-    document.cookie = 'userData=; Path=/; Max-Age=0; SameSite=Lax';
-    
-    // Call the logout API to clear HTTP-only cookies
-    await fetch('/api/auth/logout', { 
-      method: 'POST',
-      credentials: 'include' // Important for cookies
-    });
-    
-    // Force refresh to ensure all state is cleared
-    window.location.href = '/';
-  } catch (error) {
-    console.error('Logout error:', error);
-  }
-};
+// Re-export client-side auth helpers
+export { isAuthenticated, getUser, logout };
 
 // Utility for protected routes
 export const requireAuth = (router: any) => {

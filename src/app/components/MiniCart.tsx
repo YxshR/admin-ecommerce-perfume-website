@@ -8,6 +8,7 @@ import { useAuth } from './AuthProvider';
 
 interface CartItem {
   id: string;
+  _id?: string;
   name: string;
   price: number;
   image: string;
@@ -109,6 +110,15 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
 
     if (isOpen) {
       fetchCart();
+      
+      // Listen for cart updates
+      window.addEventListener('storage', fetchCart);
+      window.addEventListener('cart-updated', fetchCart);
+      
+      return () => {
+        window.removeEventListener('storage', fetchCart);
+        window.removeEventListener('cart-updated', fetchCart);
+      };
     }
   }, [isOpen, isAuthenticated]);
 
@@ -163,7 +173,7 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
       }
       
       const updatedItems = cart.map((item: any) => 
-        item.id === id ? { ...item, quantity: newQuantity } : item
+        (item.id === id || item._id === id) ? { ...item, quantity: newQuantity } : item
       );
       
       // Update state
@@ -186,6 +196,13 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
         newValue: JSON.stringify(updatedItems),
         storageArea: localStorage
       }));
+
+      // Also dispatch a custom event for components that don't listen to storage
+      window.dispatchEvent(new Event('cart-updated'));
+      
+      // Force refresh of component state
+      const refreshItems = [...updatedItems];
+      setCartItems(refreshItems);
     } catch (error) {
       console.error('Error updating localStorage cart:', error);
     }
@@ -237,7 +254,10 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
         cart = [];
       }
       
-      const updatedItems = cart.filter((item: any) => item.id !== id);
+      // Filter out the item with matching id OR _id
+      const updatedItems = cart.filter((item: any) => 
+        !(item.id === id || item._id === id)
+      );
       
       // Update state
       setCartItems(updatedItems);
@@ -259,6 +279,9 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
         newValue: JSON.stringify(updatedItems),
         storageArea: localStorage
       }));
+
+      // Also dispatch a custom event for components that don't listen to storage
+      window.dispatchEvent(new Event('cart-updated'));
     } catch (error) {
       console.error('Error removing item from localStorage cart:', error);
     }
@@ -308,7 +331,7 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
           ) : (
             <div className="space-y-4">
               {cartItems.map((item) => (
-                <div key={item.id} className="flex items-center border-b pb-4">
+                <div key={item.id || item._id} className="flex items-center border-b pb-4">
                   <div className="w-20 h-20 relative mr-4 border">
                     <Image 
                       src={item.image || "/images/placeholder-product.jpg"} 
@@ -326,7 +349,7 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
                     <h3 className="font-medium">{item.name}</h3>
                     <div className="flex items-center mt-2">
                       <button 
-                        onClick={() => updateQuantity(item.id, item.quantity - 1)}
+                        onClick={() => updateQuantity(item.id || item._id || '', item.quantity - 1)}
                         className="w-8 h-8 flex items-center justify-center border"
                         disabled={item.quantity <= 1}
                       >
@@ -339,7 +362,7 @@ export default function MiniCart({ isOpen, onClose }: MiniCartProps) {
                         className="w-10 text-center border-t border-b h-8"
                       />
                       <button 
-                        onClick={() => updateQuantity(item.id, item.quantity + 1)}
+                        onClick={() => updateQuantity(item.id || item._id || '', item.quantity + 1)}
                         className="w-8 h-8 flex items-center justify-center border"
                       >
                         <FiPlus size={16} />

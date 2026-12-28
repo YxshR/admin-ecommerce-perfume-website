@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import Order from '@/app/models/Order';
 import connectMongoDB from '@/app/lib/mongodb';
-import { getServerSession } from '@/app/lib/server-auth';
 import { cookies } from 'next/headers';
 import User from '@/app/models/User';
 import Cart from '@/app/models/Cart';
@@ -22,8 +21,74 @@ export async function GET(request: Request) {
     
     await connectMongoDB();
     
-    // Find all orders for the user
-    const orders = await Order.find({ user: userId }).sort({ createdAt: -1 });
+    let orders;
+    
+    // For admin users, show all orders
+    // For regular users, only show their own orders
+    if (userId === 'admin-bypass-user-id') {
+      // Admin user should see all orders
+      orders = await Order.find({}).sort({ createdAt: -1 }).populate('user', 'name email');
+      console.log(`Found ${orders.length} orders in the database for admin view`);
+      
+      // Transform orders to match the format expected by the frontend
+      orders = orders.map(order => {
+        // Create a properly formatted order object
+        const formattedOrder = {
+          _id: order._id.toString(),
+          id: order._id.toString(),
+          orderNumber: order.orderId || `ORD-${order._id.toString().slice(-8)}`,
+          status: order.status || 'Pending',
+          total: order.totalPrice || 0,
+          date: order.createdAt || order.paidAt || new Date(),
+          customer: {
+            id: order.user?._id?.toString() || 'unknown',
+            name: order.user?.name || order.shippingAddress?.fullName || 'Unknown Customer',
+            email: order.user?.email || 'No Email',
+            phone: order.shippingAddress?.phone || 'No Phone'
+          },
+          items: (order.items || order.orderItems || []).map((item: any) => ({
+            id: item.product?.toString() || 'unknown',
+            name: item.name || 'Unknown Product',
+            quantity: item.quantity || 1,
+            price: item.price || 0,
+            image: item.image || '/images/placeholder-product.jpg'
+          }))
+        };
+        return formattedOrder;
+      });
+    } else {
+      // Regular user should only see their own orders
+      orders = await Order.find({ user: userId }).sort({ createdAt: -1 });
+      console.log(`Found ${orders.length} orders for user ${userId}`);
+      
+      // Format orders to include all necessary information
+      orders = orders.map(order => {
+        const orderItems = order.items || order.orderItems || [];
+        let totalPrice = order.totalPrice || 0;
+        
+        // Calculate total price if it's missing or zero
+        if (totalPrice === 0 && orderItems.length > 0) {
+          totalPrice = orderItems.reduce((sum: number, item: any) => sum + (item.price * item.quantity), 0) + (order.shippingPrice || 0);
+        }
+        
+        return {
+          _id: order._id.toString(),
+          id: order._id.toString(),
+          orderId: order.orderId,
+          date: order.createdAt,
+          status: order.status || 'Pending',
+          total: totalPrice,
+          itemsCount: orderItems.length,
+          items: orderItems.map((item: any) => ({
+            id: item.product?.toString() || 'unknown',
+            name: item.name || 'Unknown Product',
+            quantity: item.quantity || 1,
+            price: item.price || 0,
+            image: item.image || '/images/placeholder-product.jpg'
+          }))
+        };
+      });
+    }
     
     return NextResponse.json({ 
       success: true, 
@@ -163,8 +228,8 @@ export async function POST(request: Request) {
     
     let userId;
     try {
-      const userData = JSON.parse(decodeURIComponent(userDataCookieMatch[1]));
-      userId = userData.userId;
+      const parsedData = JSON.parse(decodeURIComponent(userDataCookieMatch[1]));
+      userId = parsedData.userId;
       console.log('Order API: User ID from cookie:', userId);
     } catch (err) {
       console.error('Order API: Error parsing user data from cookie:', err);
@@ -187,10 +252,13 @@ export async function POST(request: Request) {
     const { 
       shippingAddress, 
       paymentMethod, 
-      saveAddress = false
+      saveAddress = false,
+      discountCode = '',
+      discountAmount = 0,
+      shippingPrice: customShippingPrice
     } = data;
     
-    console.log('Order API: Received order data:', { shippingAddress, paymentMethod, saveAddress });
+    console.log('Order API: Received order data:', { shippingAddress, paymentMethod, saveAddress, discountCode, discountAmount });
     
     if (!shippingAddress || !paymentMethod) {
       console.error('Order API: Missing required fields');
@@ -242,25 +310,72 @@ export async function POST(request: Request) {
     console.log('Order API: Cart found with', cart.items.length, 'items');
     
     // Calculate order totals
-    const subtotal = cart.items.reduce((sum: any, item: any) => sum + (item.price * item.quantity), 0);
-    const shippingPrice = subtotal > 500 ? 0 : 50; // Free shipping over 500
-    const total = subtotal + shippingPrice;
+    const subtotal = cart.items.reduce((sum: number, item: any) => sum + (item.price * item.quantity), 0);
+    
+    // Use custom shipping price if provided, otherwise calculate based on subtotal
+    const shippingPrice = typeof customShippingPrice === 'number' ? 
+      customShippingPrice : 
+      (subtotal > 500 ? 0 : 50); // Free shipping over 500
+    
+    // Apply discount if provided
+    const discount = discountAmount || 0;
+    
+    // Calculate total with a minimum of 1 rupee
+    let total = subtotal + shippingPrice - discount;
+    total = Math.max(total, 1); // Ensure minimum amount is 1 rupee
     
     // Generate unique order ID
     const orderId = generateOrderId();
     console.log('Order API: Generated order ID:', orderId);
     
-    // Create order
-    const order = new Order({
-      user: userId,
-      orderId,
-      orderItems: cart.items.map((item: any) => ({
+    // Create order with complete product details
+    const orderItems = await Promise.all(cart.items.map(async (item: any) => {
+      // Find the product to get all details
+      let productDetails = null;
+      if (item.product) {
+        productDetails = await Product.findById(item.product);
+        console.log('Order API: Found product details:', {
+          id: productDetails?._id?.toString(),
+          name: productDetails?.name,
+          sku: productDetails?.sku,
+          productType: productDetails?.productType,
+          category: productDetails?.category,
+          subCategories: productDetails?.subCategories,
+          volume: productDetails?.volume
+        });
+      } else {
+        console.log('Order API: No product ID found for item:', item.name);
+      }
+      
+      // If product details are null, try to find by name as fallback
+      if (!productDetails && item.name) {
+        productDetails = await Product.findOne({ name: item.name });
+        console.log('Order API: Fallback - Found product by name:', !!productDetails);
+      }
+      
+      return {
         product: item.product,
         name: item.name,
         quantity: item.quantity,
         price: item.price,
-        image: item.image
-      })),
+        image: item.image,
+        // Add complete product details with proper fallbacks
+        sku: productDetails?.sku || '',
+        productType: productDetails?.productType || '',
+        category: productDetails?.category || '',
+        subCategory: Array.isArray(productDetails?.subCategories) && productDetails?.subCategories.length > 0 
+          ? productDetails?.subCategories[0] 
+          : '',
+        volume: productDetails?.volume || '',
+        gender: productDetails?.gender || ''
+      };
+    }));
+
+    const order = new Order({
+      user: userId,
+      trackingId: orderId, // Use trackingId field instead of orderId
+      orderId, // Keep orderId for backward compatibility
+      items: orderItems,
       shippingAddress,
       paymentMethod,
       paymentResult: paymentMethod === 'COD' ? {
@@ -272,6 +387,8 @@ export async function POST(request: Request) {
       },
       itemsPrice: subtotal,
       shippingPrice,
+      discountPrice: discount,
+      couponCode: discountCode || undefined,
       totalPrice: total,
       isPaid: false,
       paidAt: paymentMethod === 'COD' ? null : new Date(),
@@ -342,15 +459,69 @@ export async function PATCH(request: Request) {
     // Connect to database
     await connectMongoDB();
     
+    // Create query to handle different ID formats
+    let query;
+    if (mongoose.Types.ObjectId.isValid(orderId)) {
+      query = { _id: new mongoose.Types.ObjectId(orderId) };
+    } else {
+      // Try to find by orderId field if not a valid ObjectId
+      query = { orderId };
+    }
+    
+    console.log(`Updating order status for: ${JSON.stringify(query)} to ${status}`);
+    
+    // Find the order first to check if it's being marked as delivered
+    const existingOrder = await Order.findOne(query).populate('user', 'name email');
+    
+    if (!existingOrder) {
+      console.error(`Order not found with query: ${JSON.stringify(query)}`);
+      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    }
+    
+    const wasDelivered = existingOrder.status === 'Delivered';
+    const isBeingMarkedAsDelivered = status === 'Delivered' && !wasDelivered;
+    
     // Update order status
-    const order = await Order.findByIdAndUpdate(
-      orderId,
-      { status },
+    const order = await Order.findOneAndUpdate(
+      query,
+      { 
+        status,
+        ...(isBeingMarkedAsDelivered ? { isDelivered: true, deliveredAt: new Date() } : {})
+      },
       { new: true }
     );
     
-    if (!order) {
-      return NextResponse.json({ error: 'Order not found' }, { status: 404 });
+    console.log(`Successfully updated order ${order._id} status to ${status}`);
+    
+    // Send SMS notification if order is being marked as delivered
+    if (isBeingMarkedAsDelivered) {
+      try {
+        // Get customer phone number from shipping address
+        const phone = existingOrder.shippingAddress.phone;
+        const customerName = existingOrder.shippingAddress.fullName.split(' ')[0]; // Get first name
+        
+        // Generate invoice link
+        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || 'https://avitoluxury.in';
+        const invoiceLink = `${baseUrl}/invoice/${order._id}`;
+        
+        // Import the SMS utility
+        const { sendOrderConfirmationSMS } = await import('@/app/lib/sms-utils');
+        
+        // Send the delivery confirmation SMS
+        await sendOrderConfirmationSMS({
+          phone,
+          customerName,
+          trackingId: existingOrder.trackingId,
+          transactionId: existingOrder.paymentResult?.id || existingOrder._id.toString(),
+          totalAmount: existingOrder.totalPrice,
+          invoiceLink
+        });
+        
+        console.log(`Delivery confirmation SMS sent to ${phone}`);
+      } catch (smsError) {
+        console.error('Failed to send delivery confirmation SMS:', smsError);
+        // Don't fail the request if SMS sending fails
+      }
     }
     
     return NextResponse.json({ 
@@ -387,4 +558,4 @@ const generateOrderId = () => {
   const timestamp = new Date().getTime().toString().slice(-8);
   const random = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
   return `ORD-${timestamp}${random}`;
-}; 
+};

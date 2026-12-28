@@ -222,7 +222,7 @@ export default function EditUser() {
       {/* Sidebar */}
       <div className="w-64 bg-white shadow-lg">
         <div className="p-6 bg-gradient-to-r from-blue-700 to-indigo-800">
-          <h2 className="text-xl font-bold text-white">AVIOTOLUXURY Admin</h2>
+          <h2 className="text-xl font-bold text-white">A V I T O   S C E N T S Admin</h2>
         </div>
         <nav className="mt-6">
           <Link href="/admin/dashboard" className="block py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900">
@@ -245,7 +245,7 @@ export default function EditUser() {
               <FiUsers className="mr-3" /> Users
             </div>
           </Link>
-          <Link href="/admin/settings" className="block py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900">
+          {/* <Link href="/admin/settings" className="block py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900">
             <div className="flex items-center">
               <FiSettings className="mr-3" /> Settings
             </div>
@@ -254,7 +254,7 @@ export default function EditUser() {
             <div className="flex items-center">
               <FiSettings className="mr-3" /> System
             </div>
-          </Link>
+          </Link> */}
           <button 
             onClick={handleLogout}
             className="w-full text-left py-3 px-4 text-gray-600 font-medium hover:bg-gray-100 hover:text-gray-900"

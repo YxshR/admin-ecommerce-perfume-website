@@ -1,148 +1,86 @@
 import { NextResponse } from 'next/server';
-import { decrypt } from '@/app/lib/auth-utils';
-import connectMongoDB from '@/app/lib/mongodb';
+import { connectToDatabase } from '@/app/lib/db-connect';
 import User from '@/app/models/User';
 import Product from '@/app/models/Product';
 import Order from '@/app/models/Order';
 import Contact from '@/app/models/Contact';
+import { verifyAdminToken } from '@/app/lib/auth-utils';
 
 export async function GET(request: Request) {
+  // Subdomain restriction: Only allow requests from admin.avitoluxury.in
+  // const host = request.headers.get('host');
+  // if (host !== 'admin.avitoluxury.in') {
+  //   return NextResponse.json({ error: 'Forbidden: Admin panel only accessible via admin.avitoluxury.in' }, { status: 403 });
+  // }
   try {
-    // Verify admin token
-    const token = request.headers.get('Authorization')?.split(' ')[1];
-    
-    if (!token) {
-      return NextResponse.json({ error: 'Unauthorized - No token provided' }, { status: 401 });
+    // Verify admin authorization
+    const authHeader = request.headers.get('authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    
-    try {
-      const payload = await decrypt(token);
-      
-      if (!payload || payload.role !== 'admin') {
-        return NextResponse.json({ error: 'Unauthorized - Not an admin' }, { status: 403 });
-      }
-    } catch (tokenError) {
-      return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
+
+    const token = authHeader.split(' ')[1];
+    const isValidAdmin = await verifyAdminToken(token);
+
+    if (!isValidAdmin) {
+      return NextResponse.json({ error: 'Unauthorized - Admin access required' }, { status: 403 });
     }
-    
-    // Connect to database
-    try {
-      await connectMongoDB();
-      console.log('MongoDB connected successfully for dashboard API');
-    } catch (dbError) {
-      console.error('Failed to connect to MongoDB for dashboard:', dbError);
-      // Return mock data if database connection fails
-      return NextResponse.json(getMockDashboardData());
-    }
-    
-    // Get counts and data
-    try {
-      const [totalUsers, totalProducts, totalOrders, totalContacts, pendingContacts, recentOrders] = await Promise.all([
-        User.countDocuments(),
-        Product.countDocuments(),
-        Order.countDocuments(),
-        Contact.countDocuments(),
-        Contact.countDocuments({ status: 'pending' }),
-        Order.find()
-          .sort({ createdAt: -1 })
-          .limit(5)
-          .populate('customer', 'name email')
-          .lean()
-      ]);
-      
-      return NextResponse.json({
-        totalUsers,
-        totalProducts,
-        totalOrders,
-        totalContacts,
-        pendingContacts,
-        recentOrders
-      });
-    } catch (queryError) {
-      console.error('Error querying MongoDB for dashboard data:', queryError);
-      // Return mock data if queries fail
-      return NextResponse.json(getMockDashboardData());
-    }
-    
+
+    // Connect to MongoDB
+    await connectToDatabase();
+
+    // Get counts from all collections
+    const [
+      totalUsers,
+      totalProducts,
+      totalOrders,
+      totalContacts,
+      pendingContacts,
+      recentOrders
+    ] = await Promise.all([
+      User.countDocuments({}),
+      Product.countDocuments({}),
+      Order.countDocuments({}),
+      Contact.countDocuments({}),
+      Contact.countDocuments({ status: 'pending' }),
+      Order.find({})
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .populate('user', 'name email')
+    ]);
+
+    // Format the recent orders data
+    const formattedRecentOrders = recentOrders.map(order => ({
+      _id: order._id.toString(),
+      orderNumber: `ORD-${order._id.toString().substr(-6)}`,
+      customer: {
+        name: order.user ? (order.user as any).name : 'Guest Customer',
+        email: order.user ? (order.user as any).email : 'N/A'
+      },
+      createdAt: order.createdAt,
+      status: order.status,
+      totalAmount: order.totalPrice,
+      total: order.totalPrice
+    }));
+
+    // Construct dashboard data
+    const dashboardData = {
+      totalUsers,
+      totalProducts,
+      totalOrders,
+      totalContacts,
+      pendingContacts,
+      recentOrders: formattedRecentOrders
+    };
+
+    return NextResponse.json(dashboardData, { status: 200 });
   } catch (error) {
-    console.error('Error fetching dashboard data:', error);
+    console.error('Dashboard API error:', error);
     return NextResponse.json(
-      getMockDashboardData()
+      { error: 'Failed to fetch dashboard data' },
+      { status: 500 }
     );
   }
-}
-
-// Function to generate mock dashboard data
-function getMockDashboardData() {
-  return {
-    totalUsers: 982,
-    totalProducts: 45,
-    totalOrders: 156,
-    totalContacts: 24,
-    pendingContacts: 8,
-    recentOrders: [
-      {
-        _id: '1',
-        orderNumber: 'ORD-001',
-        customer: {
-          name: 'John Smith',
-          email: 'john@example.com'
-        },
-        createdAt: new Date().toISOString(),
-        status: 'Pending',
-        totalAmount: 1299.00,
-        total: 1299.00
-      },
-      {
-        _id: '2',
-        orderNumber: 'ORD-002',
-        customer: {
-          name: 'Priya Sharma',
-          email: 'priya@example.com'
-        },
-        createdAt: new Date(Date.now() - 86400000).toISOString(),
-        status: 'Processing',
-        totalAmount: 2598.00,
-        total: 2598.00
-      },
-      {
-        _id: '3',
-        orderNumber: 'ORD-003',
-        customer: {
-          name: 'Alex Johnson',
-          email: 'alex@example.com'
-        },
-        createdAt: new Date(Date.now() - 172800000).toISOString(),
-        status: 'Shipped',
-        totalAmount: 3897.00,
-        total: 3897.00
-      },
-      {
-        _id: '4',
-        orderNumber: 'ORD-004',
-        customer: {
-          name: 'Rahul Verma',
-          email: 'rahul@example.com'
-        },
-        createdAt: new Date(Date.now() - 259200000).toISOString(),
-        status: 'Delivered',
-        totalAmount: 2598.00,
-        total: 2598.00
-      },
-      {
-        _id: '5',
-        orderNumber: 'ORD-005',
-        customer: {
-          name: 'Anjali Patel',
-          email: 'anjali@example.com'
-        },
-        createdAt: new Date(Date.now() - 345600000).toISOString(),
-        status: 'Cancelled',
-        totalAmount: 1299.00,
-        total: 1299.00
-      }
-    ]
-  };
 }
 
 export const dynamic = 'force-dynamic'; 

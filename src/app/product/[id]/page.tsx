@@ -1,13 +1,13 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { useParams, useRouter } from 'next/navigation';
-import Link from 'next/link';
+import { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { FiPlus, FiMinus, FiArrowLeft } from 'react-icons/fi';
 import Image from 'next/image';
-import { FiHeart, FiShoppingBag, FiMinus, FiPlus, FiArrowLeft } from 'react-icons/fi';
-import { useAuth } from '../../components/AuthProvider';
-import AddToCartButton from '../../components/AddToCartButton';
-import MiniCartWithModal from '../../components/MiniCartWithModal';
+import AddToCartButton from '@/app/components/AddToCartButton';
+import MiniCartWithModal from '@/app/components/MiniCartWithModal';
+import { useAuth } from '@/app/components/AuthProvider';
+import Link from 'next/link';
 
 interface Product {
   _id: string;
@@ -20,10 +20,11 @@ interface Product {
   mainImage: string;
   images: string[];
   quantity: number;
-  attributes?: {
-    gender?: string;
-    volume?: string;
-  };
+  gender: string;
+  volume: string;
+  productType: string;
+  subCategories: string[];
+  attributes?: Record<string, string>;
 }
 
 export default function ProductPage({ params }: { params: { id: string } }) {
@@ -35,7 +36,11 @@ export default function ProductPage({ params }: { params: { id: string } }) {
   const [quantity, setQuantity] = useState(1);
   const [selectedImage, setSelectedImage] = useState(0);
   const [miniCartOpen, setMiniCartOpen] = useState(false);
-  const [isWishlisted, setIsWishlisted] = useState(false);
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [zoomPosition, setZoomPosition] = useState({ x: 0, y: 0 });
+  const imageContainerRef = useRef<HTMLDivElement>(null);
+  const [zoomImageUrl, setZoomImageUrl] = useState('');
+  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
 
   // Fetch product data
   useEffect(() => {
@@ -53,10 +58,10 @@ export default function ProductPage({ params }: { params: { id: string } }) {
         const data = await response.json();
         
         if (data.success && data.product) {
+          console.log("Product fetched successfully:", data.product._id, "Product Type:", data.product.productType);
           setProduct(data.product);
-          
-          // Check if product is in wishlist
-          checkWishlistStatus(data.product._id);
+          // Fetch related products after getting the product
+          fetchRelatedProducts(data.product.productType);
         } else {
           throw new Error('Product not found');
         }
@@ -71,151 +76,218 @@ export default function ProductPage({ params }: { params: { id: string } }) {
     fetchProduct();
   }, [params.id]);
 
-  // Check if product is in user's wishlist
-  const checkWishlistStatus = (productId: string) => {
+  // Fetch related products
+  const fetchRelatedProducts = async (productType: string) => {
     try {
-      const wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
-      setIsWishlisted(wishlist.some((item: any) => item.productId === productId));
-    } catch (error) {
-      console.error('Error checking wishlist status:', error);
-    }
-  };
-
-  // Handle toggle wishlist
-  const handleToggleWishlist = () => {
-    if (!product) return;
-    
-    try {
-      const wishlist = JSON.parse(localStorage.getItem('wishlist') || '[]');
+      console.log("Fetching related products for product type:", productType);
+      const response = await fetch(`/api/products?productType=${productType}`);
       
-      if (isWishlisted) {
-        // Remove from wishlist
-        const updatedWishlist = wishlist.filter((item: any) => item.productId !== product._id);
-        localStorage.setItem('wishlist', JSON.stringify(updatedWishlist));
-        setIsWishlisted(false);
-      } else {
-        // Add to wishlist
-        wishlist.push({
-          productId: product._id,
-          name: product.name,
-          price: product.comparePrice || product.price,
-          image: product.mainImage || product.images[0] || '',
-          addedAt: new Date().toISOString()
-        });
-        localStorage.setItem('wishlist', JSON.stringify(wishlist));
-        setIsWishlisted(true);
+      if (!response.ok) {
+        throw new Error('Failed to fetch related products');
       }
       
-      // Trigger storage event for other components
-      window.dispatchEvent(new StorageEvent('storage', {
-        key: 'wishlist',
-        newValue: localStorage.getItem('wishlist'),
-        storageArea: localStorage
-      }));
+      const data = await response.json();
       
+      if (data.success && data.products) {
+        console.log("Related products API response:", data.products.length, "products found");
+        // Filter out the current product and limit to 8 products
+        const filtered = data.products
+          .filter((p: any) => p._id !== params.id)
+          .slice(0, 8);
+        
+        console.log("Filtered related products:", filtered.length, "products after filtering");
+        setRelatedProducts(filtered);
+        
+        // If no related products found by productType, try to fetch by category
+        if (filtered.length === 0 && product) {
+          fetchRelatedProductsByCategory(product.category);
+        }
+      }
     } catch (error) {
-      console.error('Error updating wishlist:', error);
+      console.error('Error fetching related products:', error);
+      // If error occurs, try to fetch by category as fallback
+      if (product) {
+        fetchRelatedProductsByCategory(product.category);
+      }
     }
   };
 
-  // Handle buy now
+  // Fallback: Fetch related products by category
+  const fetchRelatedProductsByCategory = async (category: string) => {
+    try {
+      console.log("Fallback: Fetching related products by category:", category);
+      const response = await fetch(`/api/products?category=${category}`);
+      
+      if (!response.ok) {
+        throw new Error('Failed to fetch related products by category');
+      }
+      
+      const data = await response.json();
+      
+      if (data.success && data.products) {
+        console.log("Category related products API response:", data.products.length, "products found");
+        // Filter out the current product and limit to 8 products
+        const filtered = data.products
+          .filter((p: any) => p._id !== params.id)
+          .slice(0, 8);
+        
+        console.log("Filtered category related products:", filtered.length, "products after filtering");
+        setRelatedProducts(filtered);
+        
+        // If still no products, fetch random products as a last resort
+        if (filtered.length === 0) {
+          fetchRandomProducts();
+        }
+      }
+    } catch (error) {
+      console.error('Error fetching related products by category:', error);
+      // Last resort: fetch random products
+      fetchRandomProducts();
+    }
+  };
+
+  // Last resort: Fetch random products
+  const fetchRandomProducts = async () => {
+    try {
+      console.log("Last resort: Fetching random products");
+      const response = await fetch('/api/products?limit=8');
+      
+      if (!response.ok) {
+        throw new Error('Failed to fetch random products');
+      }
+      
+      const data = await response.json();
+      
+      if (data.success && data.products) {
+        console.log("Random products API response:", data.products.length, "products found");
+        // Filter out the current product and limit to 8 products
+        const filtered = data.products
+          .filter((p: any) => p._id !== params.id)
+          .slice(0, 8);
+        
+        console.log("Filtered random products:", filtered.length, "products after filtering");
+        setRelatedProducts(filtered);
+      }
+    } catch (error) {
+      console.error('Error fetching random products:', error);
+    }
+  };
+
+  // Update zoom image URL when selected image changes
+  useEffect(() => {
+    if (product && product.images && product.images.length > 0) {
+      setZoomImageUrl(product.images[selectedImage]);
+    } else if (product && product.mainImage) {
+      setZoomImageUrl(product.mainImage);
+    }
+  }, [product, selectedImage]);
+
   const handleBuyNow = () => {
     if (!product) return;
     
     // Add to cart first
     const cartItem = {
-      id: product._id,
+      _id: product._id,
       name: product.name,
-      price: product.comparePrice || product.price,
-      image: product.mainImage || (product.images && product.images.length > 0 ? product.images[0] : ''),
-      quantity: quantity
+      price: product.price,
+      discountedPrice: product.comparePrice && product.comparePrice > product.price ? product.price : undefined,
+      quantity: quantity,
+      image: product.mainImage || (product.images && product.images.length > 0 ? product.images[0] : '/placeholder-image.jpg'),
     };
     
-    // Update localStorage cart
+    // Get existing cart or create new one
+    let cart = [];
     try {
-      const savedCart = localStorage.getItem('cart') || '[]';
-      let cart = JSON.parse(savedCart);
-      
-      if (!Array.isArray(cart)) {
-        cart = [];
+      const existingCart = localStorage.getItem('cart');
+      if (existingCart) {
+        cart = JSON.parse(existingCart);
       }
-      
-      // Check if item already exists in cart
-      const existingItemIndex = cart.findIndex((item: any) => item.id === cartItem.id);
-      
-      if (existingItemIndex >= 0) {
-        // Update quantity if item exists
-        cart[existingItemIndex].quantity = quantity;
-      } else {
-        // Add new item if it doesn't exist
-        cart.push(cartItem);
-      }
-      
-      // Save updated cart to localStorage
-      localStorage.setItem('cart', JSON.stringify(cart));
-      localStorage.setItem('cart_updated', Date.now().toString());
-      
-      // Trigger storage event for other components
-      window.dispatchEvent(new StorageEvent('storage', {
-        key: 'cart',
-        newValue: JSON.stringify(cart),
-        storageArea: localStorage
-      }));
-    } catch (error) {
-      console.error('Error updating cart:', error);
+    } catch (err) {
+      console.error('Error reading cart from localStorage:', err);
     }
     
-    // Show mini cart with checkout option
-    setMiniCartOpen(true);
+    // Check if product already exists in cart
+    const existingItemIndex = cart.findIndex((item: any) => item._id === product._id);
+    
+    if (existingItemIndex >= 0) {
+      // Update quantity if already in cart
+      cart[existingItemIndex].quantity += quantity;
+    } else {
+      // Add new item
+      cart.push(cartItem);
+    }
+    
+    // Save updated cart
+    localStorage.setItem('cart', JSON.stringify(cart));
+    
+    // Dispatch storage event for other components to detect the change
+    window.dispatchEvent(new Event('storage'));
+    
+    // Navigate to checkout
+    router.push('/checkout');
   };
-
-  // Function to increment/decrement quantity
+  
   const updateQuantity = (value: number) => {
     const newQuantity = quantity + value;
     if (newQuantity >= 1 && newQuantity <= (product?.quantity || 10)) {
       setQuantity(newQuantity);
     }
   };
-
-  // Function to show mini cart
+  
   const showMiniCart = () => {
     setMiniCartOpen(true);
   };
-
-  // Calculate discount percentage
+  
   const getDiscountPercentage = () => {
-    if (product && product.comparePrice && product.price) {
-      return Math.round(((product.comparePrice - product.price) / product.comparePrice) * 100);
-    }
-    return 0;
+    if (!product || !product.comparePrice || product.comparePrice <= product.price) return 0;
+    
+    const discount = ((product.comparePrice - product.price) / product.comparePrice) * 100;
+    return Math.round(discount);
   };
-
+  
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!imageContainerRef.current) return;
+    
+    const { left, top, width, height } = imageContainerRef.current.getBoundingClientRect();
+    const x = ((e.clientX - left) / width) * 100;
+    const y = ((e.clientY - top) / height) * 100;
+    
+    setZoomPosition({ x, y });
+  };
+  
+  const handleMouseEnter = () => {
+    setIsZoomed(true);
+  };
+  
+  const handleMouseLeave = () => {
+    setIsZoomed(false);
+  };
+  
   if (loading) {
     return (
-      <div className="container mx-auto px-4 py-16">
-        <div className="flex justify-center items-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-black"></div>
-        </div>
+      <div className="container mx-auto px-4 py-16 flex justify-center">
+        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-black"></div>
       </div>
     );
   }
-
+  
   if (error || !product) {
     return (
-      <div className="container mx-auto px-4 py-16">
-        <div className="text-center">
-          <h2 className="text-2xl font-medium text-gray-900 mb-4">Product Not Found</h2>
-          <p className="mb-8">{error || "We couldn't find the product you're looking for."}</p>
-          <Link href="/collection" className="inline-block bg-black text-white px-6 py-3 hover:bg-gray-800">
-            Continue Shopping
-          </Link>
-        </div>
+      <div className="container mx-auto px-4 py-16 text-center">
+        <h2 className="text-2xl font-medium text-red-600 mb-4">Error</h2>
+        <p className="text-gray-700">{error || 'Product not found'}</p>
+        <button 
+          onClick={() => router.push('/collection')}
+          className="mt-6 px-6 py-2 bg-black text-white hover:bg-gray-800"
+        >
+          Browse Products
+        </button>
       </div>
     );
   }
-
+  
   return (
-    <div className="container mx-auto px-4 py-8">
+    <div className="container mx-auto px-4 py-8 md:py-16">
       {/* Add MiniCartWithModal component */}
       <MiniCartWithModal isOpen={miniCartOpen} onClose={() => setMiniCartOpen(false)} />
       
@@ -233,7 +305,15 @@ export default function ProductPage({ params }: { params: { id: string } }) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 lg:gap-16">
         {/* Product Images */}
         <div className="space-y-4">
-          <div className="aspect-square bg-gray-50 relative overflow-hidden border">
+          <div 
+            ref={imageContainerRef}
+            className="aspect-square bg-gray-50 relative overflow-hidden border cursor-zoom-in"
+            onMouseMove={handleMouseMove}
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            style={{ position: 'relative' }}
+          >
+            {/* Regular image */}
             <Image 
               src={product.images && product.images.length > 0 
                 ? product.images[selectedImage] 
@@ -245,6 +325,20 @@ export default function ProductPage({ params }: { params: { id: string } }) {
               style={{ objectFit: 'cover' }}
               priority
             />
+            
+            {/* Zoom overlay */}
+            {isZoomed && zoomImageUrl && (
+              <div 
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  backgroundImage: `url(${zoomImageUrl})`,
+                  backgroundPosition: `${zoomPosition.x}% ${zoomPosition.y}%`,
+                  backgroundRepeat: 'no-repeat',
+                  backgroundSize: '200%',
+                  zIndex: 10
+                }}
+              />
+            )}
           </div>
           
           {/* Thumbnail Gallery */}
@@ -275,9 +369,9 @@ export default function ProductPage({ params }: { params: { id: string } }) {
         <div className="space-y-6">
           {/* Product Title and Brand */}
           <div>
-            <h1 className="text-3xl font-medium text-black">{product.name}</h1>
+            <h1 className="text-3xl font-medium text-black font-lastica">{product.name}</h1>
             <div className="text-sm text-gray-500 mt-1">
-              {product.brand || 'AVIOTOLUXURY'} | {product.attributes?.volume || '50ml'} | {product.attributes?.gender || 'Unisex'}
+              {product.brand || 'A V I T O   S C E N T S'} | {product.volume || '50ml'} | {product.gender || 'Unisex'}
             </div>
           </div>
           
@@ -346,19 +440,10 @@ export default function ProductPage({ params }: { params: { id: string } }) {
             </button>
           </div>
           
-          {/* Wishlist button */}
-          <button 
-            onClick={handleToggleWishlist}
-            className="flex items-center text-gray-600 hover:text-black mb-6"
-          >
-            <FiHeart className={`mr-2 ${isWishlisted ? 'text-red-500 fill-current' : ''}`} />
-            {isWishlisted ? 'Remove from Wishlist' : 'Add to Wishlist'}
-          </button>
-          
           {/* Description */}
           <div className="border-t border-gray-200 pt-6">
             <h3 className="text-lg font-medium mb-4">Description</h3>
-            <p className="text-gray-700">{product.description}</p>
+            <p className="text-gray-700 ">{product.description}</p>
           </div>
           
           {/* Product Details */}
@@ -372,21 +457,71 @@ export default function ProductPage({ params }: { params: { id: string } }) {
                 </tr>
                 <tr className="border-b">
                   <td className="py-2 text-gray-500">Brand</td>
-                  <td className="py-2">{product.brand || 'AVIOTOLUXURY'}</td>
+                  <td className="py-2">{product.brand || 'A V I T O   S C E N T S'}</td>
                 </tr>
                 <tr className="border-b">
                   <td className="py-2 text-gray-500">Volume</td>
-                  <td className="py-2">{product.attributes?.volume || '50ml'}</td>
+                  <td className="py-2">{product.volume || '50ml'}</td>
                 </tr>
                 <tr className="border-b">
                   <td className="py-2 text-gray-500">Gender</td>
-                  <td className="py-2">{product.attributes?.gender || 'Unisex'}</td>
+                  <td className="py-2">{product.gender || 'Unisex'}</td>
+                </tr>
+                <tr className="border-b">
+                  <td className="py-2 text-gray-500">Product Type</td>
+                  <td className="py-2">{product.productType}</td>
                 </tr>
               </tbody>
             </table>
           </div>
         </div>
       </div>
+
+      {/* Related Products Section */}
+      {relatedProducts.length > 0 && (
+        <div className="mt-16 pb-12 border-t border-gray-200 pt-12">
+          <h2 className="text-2xl font-medium text-center mb-8">Related Products</h2>
+          
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+            {relatedProducts.map((relatedProduct) => (
+              <div key={relatedProduct._id} className="group relative">
+                <div className="aspect-square w-full overflow-hidden rounded-md bg-gray-200 group-hover:opacity-75">
+                  <Link href={`/product/${relatedProduct._id}`}>
+                    <Image
+                      src={relatedProduct.mainImage || (relatedProduct.images && relatedProduct.images.length > 0 ? relatedProduct.images[0] : '/images/placeholder-product.jpg')}
+                      alt={relatedProduct.name}
+                      width={300}
+                      height={300}
+                      className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
+                    />
+                  </Link>
+                </div>
+                <div className="mt-4 flex justify-between">
+                  <div>
+                    <h3 className="text-sm text-gray-700">
+                      <Link href={`/product/${relatedProduct._id}`}>
+                        <span aria-hidden="true" className="absolute inset-0" />
+                        {relatedProduct.name}
+                      </Link>
+                    </h3>
+                    <p className="mt-1 text-sm text-gray-500">{relatedProduct.brand || 'A V I T O   S C E N T S'}</p>
+                  </div>
+                  <div>
+                    {relatedProduct.comparePrice && relatedProduct.comparePrice > relatedProduct.price ? (
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">₹{relatedProduct.price.toFixed(2)}</p>
+                        <p className="text-sm text-gray-500 line-through">₹{relatedProduct.comparePrice.toFixed(2)}</p>
+                      </div>
+                    ) : (
+                      <p className="text-sm font-medium text-gray-900">₹{relatedProduct.price.toFixed(2)}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 } 

@@ -22,10 +22,40 @@ const OrderItemSchema = new Schema({
   image: {
     type: String,
     required: false
+  },
+  // Complete product details fields
+  sku: {
+    type: String,
+    required: false
+  },
+  productType: {
+    type: String,
+    required: false
+  },
+  category: {
+    type: String,
+    required: false
+  },
+  subCategory: {
+    type: String,
+    required: false
+  },
+  volume: {
+    type: String,
+    required: false
+  },
+  gender: {
+    type: String,
+    required: false
   }
 });
 
 const OrderSchema = new Schema({
+  trackingId: {
+    type: String,
+    required: true,
+    unique: true
+  },
   user: {
     type: Schema.Types.ObjectId,
     ref: 'User',
@@ -49,25 +79,36 @@ const OrderSchema = new Schema({
       type: String,
       required: true
     },
+    state: {
+      type: String,
+      required: true
+    },
     country: {
       type: String,
       required: true
     },
     phone: {
       type: String,
-      required: false
+      required: true
     }
+  },
+  alternatePhone: {
+    type: String,
+    required: false
   },
   paymentMethod: {
     type: String,
     required: true,
-    enum: ['COD', 'Credit Card', 'PayPal', 'UPI']
+    enum: ['COD', 'Credit Card', 'PayPal', 'UPI', 'Online', 'Razorpay']
   },
   paymentResult: {
     id: String,
     status: String,
     update_time: String,
-    email_address: String
+    email_address: String,
+    razorpayOrderId: String,
+    razorpay_payment_id: String,
+    razorpay_signature: String
   },
   itemsPrice: {
     type: Number,
@@ -117,14 +158,11 @@ const OrderSchema = new Schema({
     required: true,
     enum: ['Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'],
     default: 'Pending'
-  },
-  trackingNumber: {
-    type: String
-  },
-  createdAt: {
-    type: Date,
-    default: Date.now
   }
-}, { timestamps: true });
+}, {
+  timestamps: true
+});
 
-export default models.Order || mongoose.model('Order', OrderSchema); 
+const Order = models.Order || mongoose.model('Order', OrderSchema);
+
+export default Order; 
