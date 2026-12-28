@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { TOKEN_EXPIRY } from './client-auth';
 
 // Define the admin user interface
 export interface AdminUser {
@@ -15,7 +16,7 @@ export interface AdminUser {
 const TOKEN_KEY = 'admin_token';
 const USER_KEY = 'admin_user';
 const TIMESTAMP_KEY = 'admin_token_timestamp';
-const TOKEN_EXPIRY_TIME = 23 * 60 * 60 * 1000; // 23 hours in milliseconds
+const TOKEN_EXPIRY_TIME = TOKEN_EXPIRY; // Use the same expiry time from client-auth
 
 /**
  * Check if the admin token is still valid based on timestamp

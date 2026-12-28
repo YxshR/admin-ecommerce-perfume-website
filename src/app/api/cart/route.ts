@@ -106,6 +106,24 @@ export async function GET(request: Request) {
     // Connect to MongoDB
     await connectMongoDB();
     
+    // Special handling for admin-bypass-user-id
+    if (userId === 'admin-bypass-user-id') {
+      console.log('Admin user detected, returning empty cart');
+      // For admin users, return an empty cart
+      return NextResponse.json({
+        success: true,
+        cart: {
+          items: [],
+          subtotal: 0
+        }
+      }, {
+        headers: createNoCacheHeaders()
+      });
+    }
+    
+    // For normal users, attempt to get real cart data
+    console.log(`Fetching cart for user: ${userId}`);
+    
     // Find user's cart
     let cart = await Cart.findOne({ user: userId }) as CartDocument;
     
@@ -313,6 +331,12 @@ export async function DELETE(request: Request) {
       (item: CartItem) => item.product.toString() !== productId
     );
     
+    // Recalculate subtotal
+    cart.subtotal = cart.items.reduce(
+      (sum: number, item: CartItem) => sum + (item.price * item.quantity),
+      0
+    );
+    
     // Save cart
     await cart.save();
     
@@ -410,6 +434,12 @@ export async function PUT(request: Request) {
         image: getProductImageUrl(product)
       });
     }
+    
+    // Calculate subtotal
+    cart.subtotal = cart.items.reduce(
+      (sum: number, item: CartItem) => sum + (item.price * item.quantity),
+      0
+    );
     
     // Save cart
     await cart.save();

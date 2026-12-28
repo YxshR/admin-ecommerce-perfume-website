@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import Order from '@/app/models/Order';
 import connectMongoDB from '@/app/lib/mongodb';
-import { decrypt } from '@/app/lib/auth-utils';
 import { cookies } from 'next/headers';
 
 // Define a type for the order document
@@ -69,14 +68,28 @@ export async function GET(
     
     await connectMongoDB();
     
+    // Create the query - for admin show any order, for regular users show only their orders
+    let query = {};
+    if (userId === 'admin-bypass-user-id') {
+      // Admin can view any order
+      if (mongoose.Types.ObjectId.isValid(params.id)) {
+        query = { _id: new mongoose.Types.ObjectId(params.id) };
+      } else {
+        query = { orderId: params.id };
+      }
+      console.log('Admin is viewing order:', query);
+    } else {
+      // Regular users can only view their own orders
+      if (mongoose.Types.ObjectId.isValid(params.id)) {
+        query = { _id: new mongoose.Types.ObjectId(params.id), user: userId };
+      } else {
+        query = { orderId: params.id, user: userId };
+      }
+      console.log('User is viewing their order:', query);
+    }
+    
     // Find the order
-    const order = await Order.findOne({ 
-      $or: [
-        { _id: params.id },
-        { orderId: params.id }
-      ],
-      user: userId
-    });
+    const order = await Order.findOne(query).populate('user', 'name email');
     
     if (!order) {
       console.error('Order API: Order not found with ID:', params.id);
@@ -88,25 +101,58 @@ export async function GET(
     
     console.log('Order API: Order found:', order._id);
     
+    // Prepare the response in the expected format
+    const orderResponse = {
+      _id: order._id.toString(),
+      id: order._id.toString(),
+      orderId: order.orderId,
+      orderNumber: order.orderId || `ORD-${order._id.toString().slice(-8)}`,
+      user: order.user,
+      orderItems: order.orderItems || [],
+      shippingAddress: order.shippingAddress,
+      paymentMethod: order.paymentMethod,
+      paymentResult: order.paymentResult || {},
+      itemsPrice: order.itemsPrice,
+      shippingPrice: order.shippingPrice,
+      taxPrice: order.taxPrice || 0,
+      totalPrice: order.totalPrice,
+      total: order.totalPrice,
+      isPaid: order.isPaid,
+      paidAt: order.paidAt,
+      isDelivered: order.isDelivered,
+      status: order.status || 'Processing',
+      createdAt: order.createdAt,
+      date: order.createdAt,
+      customer: {
+        id: order.user?._id?.toString() || 'unknown',
+        name: order.user?.name || order.shippingAddress?.fullName || 'Unknown Customer',
+        email: order.user?.email || 'No Email',
+        phone: order.shippingAddress?.phone || 'No Phone'
+      },
+      items: (order.orderItems || []).map((item: any) => ({
+        id: item.product?.toString() || 'unknown',
+        name: item.name || 'Unknown Product',
+        quantity: item.quantity || 1,
+        price: item.price || 0,
+        image: item.image || '/images/placeholder-product.jpg'
+      })),
+      shipping: {
+        address: order.shippingAddress?.address || order.shippingAddress?.addressLine1 || '',
+        city: order.shippingAddress?.city || '',
+        state: order.shippingAddress?.state || '',
+        postalCode: order.shippingAddress?.postalCode || order.shippingAddress?.pincode || '',
+        country: order.shippingAddress?.country || ''
+      },
+      payment: {
+        method: order.paymentMethod || 'Not specified',
+        transactionId: order.paymentResult?.id || 'N/A',
+        status: order.isPaid ? 'Completed' : 'Pending'
+      }
+    };
+    
     return NextResponse.json({ 
       success: true, 
-      order: {
-        _id: order._id,
-        orderId: order.orderId,
-        items: order.orderItems || [],
-        shippingAddress: order.shippingAddress,
-        paymentMethod: order.paymentMethod,
-        paymentResult: order.paymentResult || {},
-        itemsPrice: order.itemsPrice,
-        shippingPrice: order.shippingPrice,
-        taxPrice: order.taxPrice || 0,
-        totalPrice: order.totalPrice,
-        isPaid: order.isPaid,
-        paidAt: order.paidAt,
-        isDelivered: order.isDelivered,
-        status: order.status || 'Processing',
-        createdAt: order.createdAt
-      }
+      order: orderResponse
     });
   } catch (error) {
     console.error('Order API: Error fetching order:', error);

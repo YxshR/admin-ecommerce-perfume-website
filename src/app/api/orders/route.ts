@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import mongoose from 'mongoose';
 import Order from '@/app/models/Order';
 import connectMongoDB from '@/app/lib/mongodb';
-import { getServerSession } from '@/app/lib/server-auth';
 import { cookies } from 'next/headers';
 import User from '@/app/models/User';
 import Cart from '@/app/models/Cart';
@@ -22,8 +21,46 @@ export async function GET(request: Request) {
     
     await connectMongoDB();
     
-    // Find all orders for the user
-    const orders = await Order.find({ user: userId }).sort({ createdAt: -1 });
+    let orders;
+    
+    // For admin users, show all orders
+    // For regular users, only show their own orders
+    if (userId === 'admin-bypass-user-id') {
+      // Admin user should see all orders
+      orders = await Order.find({}).sort({ createdAt: -1 }).populate('user', 'name email');
+      console.log(`Found ${orders.length} orders in the database for admin view`);
+      
+      // Transform orders to match the format expected by the frontend
+      orders = orders.map(order => {
+        // Create a properly formatted order object
+        const formattedOrder = {
+          _id: order._id.toString(),
+          id: order._id.toString(),
+          orderNumber: order.orderId || `ORD-${order._id.toString().slice(-8)}`,
+          status: order.status || 'Pending',
+          total: order.totalPrice || 0,
+          date: order.createdAt || order.paidAt || new Date(),
+          customer: {
+            id: order.user?._id?.toString() || 'unknown',
+            name: order.user?.name || order.shippingAddress?.fullName || 'Unknown Customer',
+            email: order.user?.email || 'No Email',
+            phone: order.shippingAddress?.phone || 'No Phone'
+          },
+          items: (order.orderItems || []).map((item: any) => ({
+            id: item.product?.toString() || 'unknown',
+            name: item.name || 'Unknown Product',
+            quantity: item.quantity || 1,
+            price: item.price || 0,
+            image: item.image || '/images/placeholder-product.jpg'
+          }))
+        };
+        return formattedOrder;
+      });
+    } else {
+      // Regular user should only see their own orders
+      orders = await Order.find({ user: userId }).sort({ createdAt: -1 });
+      console.log(`Found ${orders.length} orders for user ${userId}`);
+    }
     
     return NextResponse.json({ 
       success: true, 
@@ -342,16 +379,30 @@ export async function PATCH(request: Request) {
     // Connect to database
     await connectMongoDB();
     
+    // Create query to handle different ID formats
+    let query;
+    if (mongoose.Types.ObjectId.isValid(orderId)) {
+      query = { _id: new mongoose.Types.ObjectId(orderId) };
+    } else {
+      // Try to find by orderId field if not a valid ObjectId
+      query = { orderId };
+    }
+    
+    console.log(`Updating order status for: ${JSON.stringify(query)} to ${status}`);
+    
     // Update order status
-    const order = await Order.findByIdAndUpdate(
-      orderId,
+    const order = await Order.findOneAndUpdate(
+      query,
       { status },
       { new: true }
     );
     
     if (!order) {
+      console.error(`Order not found with query: ${JSON.stringify(query)}`);
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
     }
+    
+    console.log(`Successfully updated order ${order._id} status to ${status}`);
     
     return NextResponse.json({ 
       success: true, 

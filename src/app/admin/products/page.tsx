@@ -33,9 +33,11 @@ interface Product {
   stock?: number;
   sold?: number;
   featured?: boolean;
-  new_arrival?: boolean;
-  best_seller?: boolean;
-  images: { url: string }[];
+  isNewProduct?: boolean;
+  new_arrival?: boolean; // Map from isNewProduct
+  best_seller?: boolean; // For backward compatibility
+  mainImage?: string;
+  images?: Array<{ url: string }> | string[];
   createdAt: string;
 }
 
@@ -69,7 +71,8 @@ export default function AdminProducts() {
       const token = getAdminToken();
       if (!token) {
         console.error('No admin token available');
-        useMockProductsData();
+        setError('Authentication error. Please login again.');
+        setLoading(false);
         return;
       }
 
@@ -86,102 +89,38 @@ export default function AdminProducts() {
       if (!response.ok) {
         const errorText = await response.text();
         console.error('API Error Response:', response.status, errorText);
-        
-        // For development purposes, use mock data if API is not available
-        console.warn('Using mock data for development');
-        useMockProductsData();
-        return;
+        throw new Error(`Failed to fetch products: ${errorText}`);
       }
 
       const data = await response.json();
       console.log('Products data received:', data ? 'Data exists' : 'No data', 
                  'Products count:', data.products ? data.products.length : 0);
       
-      setProducts(data.products || []);
-      setFilteredProducts(data.products || []);
+      // Transform the data to match the expected format if needed
+      const formattedProducts = (data.products || []).map((product: any) => ({
+        ...product,
+        new_arrival: product.isNewProduct, // Map MongoDB field to component expected field
+        images: Array.isArray(product.images) ? 
+          product.images.map((img: string) => ({ url: img })) : 
+          [{ url: product.mainImage || 'https://placehold.co/80x80/eee/000?text=No+Image' }]
+      }));
+      
+      setProducts(formattedProducts);
+      setFilteredProducts(formattedProducts);
       
       // Extract unique categories
-      const uniqueCategories = [...new Set((data.products || []).map((product: Product) => product.category))].filter(Boolean) as string[];
+      const uniqueCategories = [...new Set(formattedProducts.map((product: Product) => product.category))].filter(Boolean) as string[];
       setCategories(uniqueCategories);
       
       setError('');
     } catch (err) {
       console.error('Error fetching products:', err);
-      // Use mock data for development
-      useMockProductsData();
+      setError('Failed to load products. Please try again later.');
+      setProducts([]);
+      setFilteredProducts([]);
     } finally {
       setLoading(false);
     }
-  };
-  
-  // Mock data for development when DB connection fails
-  const useMockProductsData = () => {
-    const mockProducts: Product[] = [
-      {
-        _id: '1',
-        name: 'Wild Escape 50ML',
-        description: 'A refreshing and invigorating scent with citrus and woody notes.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 45,
-        quantity: 45,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Wild+Escape' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '2',
-        name: 'Baked Vanilla 50ML',
-        description: 'A warm and comforting vanilla scent with hints of caramel and amber.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 32,
-        quantity: 32,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Baked+Vanilla' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '3',
-        name: 'Apple Lily 50ML',
-        description: 'A fresh and floral scent with apple blossom and lily of the valley.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 18,
-        quantity: 18,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Apple+Lily' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '4',
-        name: 'Lavender Dreams 100ML',
-        description: 'A calming and soothing lavender scent with hints of chamomile and sandalwood.',
-        price: 1899.00,
-        category: 'Perfume',
-        stock: 27,
-        quantity: 27,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Lavender+Dreams' }],
-        createdAt: new Date().toISOString()
-      },
-      {
-        _id: '5',
-        name: 'Midnight Noir 50ML',
-        description: 'A deep and mysterious scent with black currant, patchouli, and musk.',
-        price: 1299.00,
-        category: 'Perfume',
-        stock: 15,
-        quantity: 15,
-        images: [{ url: 'https://placehold.co/80x80/eee/000?text=Midnight+Noir' }],
-        createdAt: new Date().toISOString()
-      }
-    ];
-    
-    setProducts(mockProducts);
-    setFilteredProducts(mockProducts);
-    
-    // Extract unique categories
-    const uniqueCategories = [...new Set(mockProducts.map(product => product.category))];
-    setCategories(uniqueCategories);
-    
-    setError('');
   };
   
   // Function to handle search and filtering
@@ -245,15 +184,13 @@ export default function AdminProducts() {
         // Remove product from state
         setProducts(prevProducts => prevProducts.filter(p => p._id !== deleteProductId));
         setFilteredProducts(prevFiltered => prevFiltered.filter(p => p._id !== deleteProductId));
+        setShowDeleteModal(false);
       } else {
         setError('Failed to delete product');
       }
-    } catch (err) {
-      console.error('Error deleting product:', err);
-      setError('An error occurred while deleting the product');
-    } finally {
-      setShowDeleteModal(false);
-      setDeleteProductId(null);
+    } catch (error) {
+      console.error('Error deleting product:', error);
+      setError('Failed to delete product');
     }
   };
   
@@ -318,6 +255,22 @@ export default function AdminProducts() {
   const indexOfFirstProduct = indexOfLastProduct - productsPerPage;
   const currentProducts = filteredProducts.slice(indexOfFirstProduct, indexOfLastProduct);
   const totalPages = Math.ceil(filteredProducts.length / productsPerPage);
+  
+  // Helper function to get image URL safely
+  const getImageUrl = (product: Product): string => {
+    if (!product.images || product.images.length === 0) {
+      return product.mainImage || 'https://i.pinimg.com/564x/5f/74/9f/5f749f794a61f04c579e225e48e46b80.jpg';
+    }
+    
+    const firstImage = product.images[0];
+    if (typeof firstImage === 'string') {
+      return firstImage;
+    } else if (firstImage && typeof firstImage === 'object' && 'url' in firstImage) {
+      return firstImage.url;
+    }
+    
+    return product.mainImage || 'https://i.pinimg.com/564x/5f/74/9f/5f749f794a61f04c579e225e48e46b80.jpg';
+  };
   
   return (
     <AdminLayout activeRoute="/admin/products">
@@ -431,7 +384,7 @@ export default function AdminProducts() {
                         <div className="flex-shrink-0 h-10 w-10">
                           <img 
                             className="h-10 w-10 object-cover rounded-md" 
-                            src={product.images[0]?.url || 'https://i.pinimg.com/564x/5f/74/9f/5f749f794a61f04c579e225e48e46b80.jpg'} 
+                            src={getImageUrl(product)} 
                             alt={product.name} 
                           />
                         </div>

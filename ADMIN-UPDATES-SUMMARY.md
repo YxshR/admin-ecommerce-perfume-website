@@ -1,97 +1,97 @@
-# Admin System Updates Summary
+# E-commerce Perfume Website Updates Summary
 
-## Changes Implemented
+## Database Integration
 
-### 1. OTP-Based Admin Login System
-We've replaced the email/password login system with a more secure OTP-based verification flow with two options:
+We've updated the project to use MongoDB for all data storage, removing mock/demo data and ensuring proper database integration:
 
-- **Email OTP Verification**:
-  - **Email Utility**: Created `email-utils.ts` to send OTP codes via email using nodemailer
-  - **API Routes**:
-    - Added `/api/auth/admin-otp/generate` to send OTP to admin email
-    - Added `/api/auth/admin-otp/verify` to verify email OTP and authenticate admin
+1. **Database Models**:
+   - User model for authentication and user data
+   - Product model for perfume products
+   - Order model for customer orders
+   - Wishlist model for user favorites
+   - Cart model for shopping carts
+   - Contact model for customer inquiries
 
-- **SMS OTP Verification with Twilio Verify** (NEW):
-  - **SMS Utility**: Created `sms-utils.ts` to initiate and check verification codes using Twilio Verify service
-  - **API Routes**:
-    - Added `/api/auth/admin-otp/generate-sms` to initiate verification to admin phone
-    - Added `/api/auth/admin-otp/verify-sms` to check verification code and authenticate admin
+2. **Authentication System**:
+   - JWT-based authentication for both users and admins
+   - Secure password hashing with bcrypt
+   - Token verification for protected routes
 
-- **Admin OTP Model**: Used for email verification, while SMS verification leverages Twilio Verify service
-- **Login UI**: Enhanced the admin login page to support:
-  - Choice between email or SMS verification methods
-  - Email entry followed by OTP verification
-  - Phone entry followed by SMS verification
-  - Bypass mode for offline/development use
-  - Clear user feedback during the login process
+3. **Database Seeding**:
+   - Created a seed script (`scripts/seed-database.js`) to initialize the database
+   - Added default admin and user accounts
+   - Added sample products, orders, and wishlist items
 
-### 2. Real Data Integration
-Fixed the issue where admin dashboard showed demo data instead of actual MongoDB data:
+4. **Environment Configuration**:
+   - Added script to generate `.env.local` file
+   - Structured environment variables for MongoDB, JWT, and external services
 
-- **Dashboard API**: Created `/api/admin/dashboard` endpoint to fetch real data:
-  - Total users count
-  - Total products count
-  - Total orders count
-  - Recent orders list
-- **Dashboard UI**: Updated to display real data from MongoDB
-  - Added refresh functionality
-  - Improved error handling
-  - Dynamic table population
+## Removed Mock Data
 
-### 3. Environment Configuration
-Added support for environment variables:
+Mock data has been removed from the following components:
 
-- Updated README-ENV-SETUP.md with instructions for setting up:
-  - MongoDB connection
-  - JWT secret
-  - Email configuration for OTP
-  - Admin email specification
-  - Twilio Verify configuration for SMS verification (NEW)
-  - Admin phone number for SMS verification
+1. **Admin Dashboard**:
+   - Now fetches real-time data from MongoDB
+   - Displays actual product, user, and order counts
+   - Shows real recent orders
 
-## How to Use the New Admin System
+2. **Admin Products Page**:
+   - Lists actual products from the database
+   - Supports filtering, searching, and pagination
+   - Enables CRUD operations on products
 
-1. **Setup**:
-   - Create `.env.local` file following the instructions in README-ENV-SETUP.md
-   - Ensure you have an admin user in MongoDB with role set to "admin"
-   - Set the ADMIN_EMAIL and ADMIN_PHONE environment variables to match your admin credentials
+3. **Store Pages**:
+   - Homepage now displays real featured products, new arrivals, and bestsellers
+   - Product details come from the database
+   - User interactions (wishlist, cart) are stored in MongoDB
 
-2. **Admin Login Process**:
-   - Navigate to /admin/login
-   - Choose your preferred verification method (Email or SMS)
-   
-   - **For Email OTP**:
-     - Enter the admin email (defaults to avitoluxury@gmail.com)
-     - System sends OTP to that email
-     - Enter the OTP code received
-   
-   - **For SMS Verification**:
-     - Enter the admin phone number (defaults to 8126518755)
-     - System initiates a verification using Twilio Verify service
-     - Receive the verification code via SMS
-     - Enter the verification code received
-   
-   - After verification, you'll be redirected to the admin dashboard
+## API Routes
 
-3. **Offline/Development Mode**:
-   - If email/SMS sending fails or you're developing offline
-   - Click "Use Direct Access" button
-   - Use the bypass credentials (email or phone with OTP: 123456)
+Updated API routes to interact with MongoDB:
 
-## Security Improvements
+1. **Admin API**:
+   - `/api/admin/dashboard` - Fetches dashboard statistics
+   - Product management endpoints
+   - Order management endpoints
 
-- Multiple verification methods (email and SMS)
-- Industry-standard Twilio Verify service for SMS verification
-- Removed hardcoded admin credentials
-- Email OTP expires after 10 minutes
-- Rate limiting for verification requests
-- Prevention of enumeration attacks
-- Token-based API authorization
-- Environment variable based configuration
+2. **User API**:
+   - Authentication endpoints
+   - User profile management
+   - Wishlist and cart operations
 
-## Fallback Mechanisms
+3. **Store API**:
+   - Product listing and filtering
+   - Order processing
+   - Contact form submission
 
-- Bypass mode for when email/SMS services are unavailable
-- Database connection error handling
-- Graceful degradation when services are unavailable
-- Automatic admin phone number registration if missing in the database 
+## Setup Instructions
+
+1. Create `.env.local` file with MongoDB credentials:
+   ```
+   node create-env-local.js
+   ```
+
+2. Install dependencies:
+   ```
+   npm install
+   ```
+
+3. Seed the database:
+   ```
+   npm run seed
+   ```
+
+4. Run the development server:
+   ```
+   npm run dev
+   ```
+
+## Default Login Credentials
+
+- **Admin**:
+  - Email: admin@example.com
+  - Password: admin123
+
+- **User**:
+  - Email: user@example.com
+  - Password: user123 

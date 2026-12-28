@@ -1,61 +1,66 @@
-import mongoose from 'mongoose';
+import mongoose, { Document, Model, Schema } from 'mongoose';
 
-// Define the interface for Contact document
-export interface IContact extends mongoose.Document {
+// Contact document interface
+export interface IContact extends Document {
   name: string;
   email: string;
   phone?: string;
   subject: string;
   message: string;
+  status: 'pending' | 'responded' | 'resolved';
+  response?: string;
   createdAt: Date;
-  status: 'pending' | 'read' | 'responded';
+  updatedAt: Date;
 }
 
-// Define the schema
-const ContactSchema = new mongoose.Schema<IContact>(
-  {
-    name: {
-      type: String,
-      required: [true, 'Name is required'],
-      trim: true,
-    },
-    email: {
-      type: String,
-      required: [true, 'Email is required'],
-      trim: true,
-      lowercase: true,
-      match: [/^\S+@\S+\.\S+$/, 'Please enter a valid email address'],
-    },
-    phone: {
-      type: String,
-      trim: true,
-    },
-    subject: {
-      type: String,
-      required: [true, 'Subject is required'],
-      trim: true,
-    },
-    message: {
-      type: String,
-      required: [true, 'Message is required'],
-      trim: true,
-    },
-    status: {
-      type: String,
-      enum: ['pending', 'read', 'responded'],
-      default: 'pending',
-    },
-    createdAt: {
-      type: Date,
-      default: Date.now,
-    },
+// Contact schema
+const ContactSchema = new Schema({
+  name: {
+    type: String,
+    required: [true, 'Please provide your name'],
+    trim: true,
+    maxlength: [50, 'Name cannot exceed 50 characters']
   },
-  {
-    timestamps: true,
+  email: {
+    type: String,
+    required: [true, 'Please provide your email'],
+    trim: true,
+    lowercase: true,
+    match: [
+      /^\w+([.-]?\w+)*@\w+([.-]?\w+)*(\.\w{2,3})+$/,
+      'Please provide a valid email'
+    ]
+  },
+  phone: {
+    type: String,
+    trim: true
+  },
+  subject: {
+    type: String,
+    required: [true, 'Please provide a subject'],
+    trim: true,
+    maxlength: [100, 'Subject cannot exceed 100 characters']
+  },
+  message: {
+    type: String,
+    required: [true, 'Please provide your message'],
+    trim: true,
+    maxlength: [1000, 'Message cannot exceed 1000 characters']
+  },
+  status: {
+    type: String,
+    enum: ['pending', 'responded', 'resolved'],
+    default: 'pending'
+  },
+  response: {
+    type: String,
+    trim: true
   }
-);
+}, {
+  timestamps: true
+});
 
-// Create and export the model
-export const Contact = mongoose.models.Contact || mongoose.model<IContact>('Contact', ContactSchema);
+// Create or get the Contact model
+const Contact: Model<IContact> = mongoose.models.Contact || mongoose.model<IContact>('Contact', ContactSchema);
 
 export default Contact; 

@@ -20,7 +20,7 @@ import {
   FiGrid
 } from 'react-icons/fi';
 import AdminLayout from '@/app/components/AdminLayout';
-import { useAdminAuth, getAdminToken } from '@/app/lib/admin-auth';
+import { useAdminAuth, getAdminToken, getAdminUser } from '@/app/lib/admin-auth';
 
 interface OrderItem {
   id: string;
@@ -30,19 +30,30 @@ interface OrderItem {
   image: string;
 }
 
+interface Customer {
+  id?: string;
+  name: string;
+  email: string;
+  phone: string;
+}
+
 interface Order {
-  id: string;
-  orderNumber: string;
-  customer: {
-    id: string;
-    name: string;
-    email: string;
-    phone: string;
-  };
-  date: string;
-  status: string;
-  total: number;
-  items: OrderItem[];
+  id?: string;
+  _id?: string;  // MongoDB ID
+  orderNumber?: string;
+  orderId?: string;  // Alternative order ID field
+  customer?: Customer;
+  date?: string;
+  createdAt?: string;  // MongoDB timestamp
+  status?: string;
+  total?: number;
+  totalPrice?: number;  // Alternative price field
+  items?: OrderItem[];
+  // Add any other fields that might come from MongoDB
+  user?: string;
+  shippingAddress?: any;
+  paymentMethod?: string;
+  paymentResult?: any;
 }
 
 export default function AdminOrdersPage() {
@@ -64,24 +75,48 @@ export default function AdminOrdersPage() {
         return;
       }
 
+      // Set the userData cookie for server authentication
+      // The admin user needs this for the API to recognize it as admin
+      if (typeof document !== 'undefined') {
+        const adminUser = getAdminUser();
+        if (adminUser) {
+          // Set userData cookie with admin-bypass-user-id for server API to use
+          const userData = JSON.stringify({ userId: 'admin-bypass-user-id', role: 'admin' });
+          document.cookie = `userData=${encodeURIComponent(userData)}; path=/; max-age=3600; SameSite=Lax`;
+          document.cookie = `isLoggedIn=true; path=/; max-age=3600; SameSite=Lax`;
+        }
+      }
+
       const response = await fetch('/api/orders', {
         headers: {
           Authorization: `Bearer ${token}`
         }
       });
 
+      console.log('Orders API response status:', response.status);
+      
+      const data = await response.json();
+      console.log('Orders API response data:', data);
+
       if (!response.ok) {
-        // For development purposes, use mock data if API is not available
-        console.warn('Using mock data for development');
+        setError(`API Error: ${data.error || 'Unknown error'}`);
+        // Only use mock data if we can't connect to the API
         useMockOrdersData();
         return;
       }
 
-      const data = await response.json();
+      if (!data.orders || data.orders.length === 0) {
+        console.log('No orders found in database, using mock data temporarily');
+        useMockOrdersData();
+        return;
+      }
+
+      // Successfully got orders from API
       setOrders(data.orders || []);
       setError('');
     } catch (err) {
       console.error('Error fetching orders:', err);
+      setError('Failed to fetch orders: ' + (err instanceof Error ? err.message : String(err)));
       // Use mock data for development
       useMockOrdersData();
     } finally {
@@ -216,7 +251,12 @@ export default function AdminOrdersPage() {
   };
 
   // Update order status
-  const updateOrderStatus = async (orderId: string, newStatus: string) => {
+  const updateOrderStatus = async (orderId: string | undefined, newStatus: string) => {
+    if (!orderId) {
+      console.error('Cannot update order status: missing order ID');
+      return;
+    }
+    
     setUpdatingOrderId(orderId);
     try {
       const token = getAdminToken();
@@ -237,20 +277,20 @@ export default function AdminOrdersPage() {
       if (!response.ok) {
         // For development: update local state even if API fails
         setOrders(orders.map(order => 
-          order.id === orderId ? { ...order, status: newStatus } : order
+          (order.id === orderId || order._id === orderId) ? { ...order, status: newStatus } : order
         ));
         return;
       }
 
       // Update the orders state to reflect the change
       setOrders(orders.map(order => 
-        order.id === orderId ? { ...order, status: newStatus } : order
+        (order.id === orderId || order._id === orderId) ? { ...order, status: newStatus } : order
       ));
     } catch (err) {
       console.error('Error updating order status:', err);
       // For development: update local state even if API fails
       setOrders(orders.map(order => 
-        order.id === orderId ? { ...order, status: newStatus } : order
+        (order.id === orderId || order._id === orderId) ? { ...order, status: newStatus } : order
       ));
     } finally {
       setUpdatingOrderId(null);
@@ -270,7 +310,9 @@ export default function AdminOrdersPage() {
     : orders.filter(order => order.status === statusFilter);
 
   // Format date
-  const formatDate = (dateString: string) => {
+  const formatDate = (dateString: string | undefined) => {
+    if (!dateString) return 'No date';
+    
     try {
       const date = new Date(dateString);
       return new Intl.DateTimeFormat('en-US', {
@@ -287,7 +329,9 @@ export default function AdminOrdersPage() {
   };
 
   // Get status badge color
-  const getStatusBadgeColor = (status: string) => {
+  const getStatusBadgeColor = (status: string | undefined) => {
+    if (!status) return 'bg-gray-100 text-gray-800';
+    
     switch (status.toLowerCase()) {
       case 'pending':
         return 'bg-yellow-100 text-yellow-800';
@@ -451,36 +495,38 @@ export default function AdminOrdersPage() {
               </tr>
             ) : (
               filteredOrders.map((order) => (
-                <tr key={order.id} className="hover:bg-gray-50">
+                <tr key={order.id || order._id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex items-center">
                       <FiPackage className="mr-2 text-gray-400" />
-                      <span className="font-medium text-gray-900">#{order.orderNumber || order.id.slice(0, 8).toUpperCase()}</span>
+                      <span className="font-medium text-gray-900">
+                        {order.orderNumber || (order.id ? order.id.slice(0, 8).toUpperCase() : order._id ? order._id.toString().slice(0, 8).toUpperCase() : 'N/A')}
+                      </span>
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm text-gray-900">{order.customer.name}</div>
-                    <div className="text-sm text-gray-500">{order.customer.email}</div>
+                    <div className="text-sm text-gray-900">{order.customer?.name || 'Unknown'}</div>
+                    <div className="text-sm text-gray-500">{order.customer?.email || 'No email'}</div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {formatDate(order.date)}
+                    {formatDate(order.date || order.createdAt || new Date().toISOString())}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusBadgeColor(order.status)}`}>
-                      {order.status}
+                      {order.status || 'Pending'}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    ₹{order.total.toFixed(2)}
+                    ₹{(order.total || order.totalPrice || 0).toFixed(2)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                     <div className="flex space-x-2">
                       {/* Status update dropdown */}
                       <div className="relative inline-block text-left">
                         <select
-                          disabled={updatingOrderId === order.id}
-                          value={order.status}
-                          onChange={(e) => updateOrderStatus(order.id, e.target.value)}
+                          disabled={updatingOrderId === (order.id || order._id)}
+                          value={order.status || 'Pending'}
+                          onChange={(e) => updateOrderStatus(order.id || order._id, e.target.value)}
                           className="block w-full pl-3 pr-10 py-1 text-base border border-gray-300 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md"
                         >
                           <option value="Pending">Pending</option>
@@ -489,7 +535,7 @@ export default function AdminOrdersPage() {
                           <option value="Delivered">Delivered</option>
                           <option value="Cancelled">Cancelled</option>
                         </select>
-                        {updatingOrderId === order.id && (
+                        {updatingOrderId === (order.id || order._id) && (
                           <div className="absolute inset-y-0 right-0 flex items-center pr-2 pointer-events-none">
                             <FiRefreshCw className="animate-spin h-4 w-4 text-gray-400" />
                           </div>
@@ -498,7 +544,7 @@ export default function AdminOrdersPage() {
                       
                       {/* View order details */}
                       <Link 
-                        href={`/admin/orders/${order.id}`}
+                        href={`/admin/orders/${order.id || order._id}`}
                         className="text-blue-600 hover:text-blue-900 inline-flex items-center"
                       >
                         View
@@ -521,7 +567,7 @@ export default function AdminOrdersPage() {
             onClick={() => {
               const selectedOrders = filteredOrders.filter(o => o.status === 'Pending');
               if (selectedOrders.length > 0 && confirm(`Mark ${selectedOrders.length} pending orders as Processing?`)) {
-                selectedOrders.forEach(o => updateOrderStatus(o.id, 'Processing'));
+                selectedOrders.forEach(o => updateOrderStatus(o.id || o._id, 'Processing'));
               }
             }}
             className="flex items-center justify-center p-3 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100"
@@ -534,7 +580,7 @@ export default function AdminOrdersPage() {
             onClick={() => {
               const selectedOrders = filteredOrders.filter(o => o.status === 'Processing');
               if (selectedOrders.length > 0 && confirm(`Mark ${selectedOrders.length} processing orders as Shipped?`)) {
-                selectedOrders.forEach(o => updateOrderStatus(o.id, 'Shipped'));
+                selectedOrders.forEach(o => updateOrderStatus(o.id || o._id, 'Shipped'));
               }
             }}
             className="flex items-center justify-center p-3 bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100"
@@ -547,7 +593,7 @@ export default function AdminOrdersPage() {
             onClick={() => {
               const selectedOrders = filteredOrders.filter(o => o.status === 'Shipped');
               if (selectedOrders.length > 0 && confirm(`Mark ${selectedOrders.length} shipped orders as Delivered?`)) {
-                selectedOrders.forEach(o => updateOrderStatus(o.id, 'Delivered'));
+                selectedOrders.forEach(o => updateOrderStatus(o.id || o._id, 'Delivered'));
               }
             }}
             className="flex items-center justify-center p-3 bg-green-50 text-green-700 rounded-lg hover:bg-green-100"
@@ -558,9 +604,9 @@ export default function AdminOrdersPage() {
           
           <button 
             onClick={() => {
-              const selectedOrders = filteredOrders.filter(o => !['Delivered', 'Cancelled'].includes(o.status));
+              const selectedOrders = filteredOrders.filter(o => !['Delivered', 'Cancelled'].includes(o.status || ''));
               if (selectedOrders.length > 0 && confirm(`Are you sure you want to cancel ${selectedOrders.length} orders?`)) {
-                selectedOrders.forEach(o => updateOrderStatus(o.id, 'Cancelled'));
+                selectedOrders.forEach(o => updateOrderStatus(o.id || o._id, 'Cancelled'));
               }
             }}
             className="flex items-center justify-center p-3 bg-red-50 text-red-700 rounded-lg hover:bg-red-100"

@@ -268,14 +268,8 @@ export default function ProductDetailPage() {
           ) : (
             <video 
               src={product.videos[selectedImage - product.images.length]?.url} 
-              autoPlay
-              loop
-              muted={false}
-              playsInline
-              controls={false}
+              controls
               className="w-full h-full object-cover rounded-lg"
-              onContextMenu={(e) => e.preventDefault()}
-              style={{ pointerEvents: 'none' }}
             />
           )}
         </div>
